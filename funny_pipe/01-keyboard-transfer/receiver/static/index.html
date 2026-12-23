@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>FunnyPipe Receiver</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 16px;
+    background: #ffffff;
+    color: #111111;
+    font-family: "Segoe UI", Arial, sans-serif;
+  }
+  /* Зона фокуса: магента-рамка 4px; передатчик находит её и кликает в центр */
+  #anchor {
+    width: 420px;
+    height: 110px;
+    box-sizing: content-box;
+    border: 4px solid #FF00FF;
+    text-align: center;
+    user-select: none;
+    cursor: default;
+  }
+  #anchor h1 {
+    font-size: 18px;
+    margin: 10px 0 6px 0;
+  }
+  #anchor .hint {
+    font-size: 12px;
+    color: #555555;
+  }
+  .controls {
+    margin-top: 14px;
+    font-size: 13px;
+  }
+  .controls input {
+    width: 420px;
+    font-size: 13px;
+  }
+  .widgets {
+    display: flex;
+    align-items: center;
+    margin-top: 16px;
+  }
+  /* Прогресс-бар: рамка циан 4px; контент 240x24 -> снаружи 248x32 */
+  .bar-outer {
+    width: 240px;
+    height: 24px;
+    box-sizing: content-box;
+    border: 4px solid #00FFFF;
+    background: #000000;
+  }
+  .bar-inner {
+    width: 240px;
+    height: 24px;
+    background: #000000;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 24px;
+    width: 0px;
+    background: #00FF00;
+  }
+  /* Статус-чип: рамка циан 4px; контент 24x24 -> снаружи 32x32 */
+  .chip-outer {
+    width: 24px;
+    height: 24px;
+    box-sizing: content-box;
+    border: 4px solid #00FFFF;
+    margin-left: 24px;
+    background: #000000;
+  }
+  .chip-inner {
+    width: 24px;
+    height: 24px;
+    background: #808080;
+  }
+  #statusText {
+    margin-top: 12px;
+    font-size: 14px;
+  }
+  #progressText {
+    margin-top: 4px;
+    font-size: 13px;
+    color: #444444;
+  }
+</style>
+</head>
+<body>
+  <div id="anchor">
+    <h1>FunnyPipe Receiver</h1>
+    <div class="hint">Зона фокуса: клик сюда включает приём клавиш</div>
+  </div>
+
+  <div class="controls">
+    <label>Папка приёма:
+      <input id="dest" type="text" spellcheck="false">
+    </label>
+    <button id="applyBtn" type="button">Применить</button>
+    <button id="browseBtn" type="button">Выбрать…</button>
+  </div>
+
+  <div class="widgets">
+    <div class="bar-outer"><div class="bar-inner"><div id="barFill" class="bar-fill"></div></div></div>
+    <div class="chip-outer"><div id="chipInner" class="chip-inner"></div></div>
+  </div>
+
+  <div id="statusText">Ожидание передачи</div>
+  <div id="progressText"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var STATUS_COLORS = {
+    idle: "#808080",
+    receiving: "#00FF00",
+    done: "#0000FF",
+    error: "#FF0000"
+  };
+  var BAR_WIDTH_PX = 240;
+
+  // event.code + shiftKey -> символ алфавита (не зависит от раскладки)
+  function mapKey(e) {
+    var code = e.code || "";
+    if (code === "Enter" || code === "NumpadEnter") return "\n";
+    if (/^Key[A-Z]$/.test(code)) {
+      var letter = code.slice(3);
+      return e.shiftKey ? letter : letter.toLowerCase();
+    }
+    if (/^Digit[0-9]$/.test(code)) {
+      return e.shiftKey ? null : code.slice(5);
+    }
+    if (code === "Equal" && e.shiftKey) return "+";
+    if (code === "Slash" && !e.shiftKey) return "/";
+    return null;
+  }
+
+  var buffer = "";
+  var busy = false;
+
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.repeat) return;
+    var ch = mapKey(e);
+    if (ch === null) return;
+    e.preventDefault();
+    buffer += ch;
+  }, true);
+
+  async function flush() {
+    if (busy || !buffer) return;
+    busy = true;
+    var text = buffer;
+    buffer = "";
+    try {
+      var r = await fetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text })
+      });
+      if (r.ok) applyState(await r.json());
+    } catch (err) {
+      /* при обрыве бэкенда просто ждём следующий батч */
+    } finally {
+      busy = false;
+    }
+  }
+  setInterval(flush, 40);
+
+  var destInput = document.getElementById("dest");
+  var barFill = document.getElementById("barFill");
+  var chipInner = document.getElementById("chipInner");
+  var statusText = document.getElementById("statusText");
+  var progressText = document.getElementById("progressText");
+
+  function applyState(s) {
+    if (!s) return;
+    var p = Math.max(0, Math.min(1, Number(s.progress) || 0));
+    barFill.style.width = Math.round(p * BAR_WIDTH_PX) + "px";
+    chipInner.style.background = STATUS_COLORS[s.status] || STATUS_COLORS.idle;
+    statusText.textContent = s.message || "";
+    if (s.total) {
+      progressText.textContent = s.received + " / " + s.total + " Б (" + (100 * p).toFixed(1) + "%)";
+    } else {
+      progressText.textContent = "";
+    }
+    if (document.activeElement !== destInput && s.destination) {
+      destInput.value = s.destination;
+    }
+  }
+
+  async function pollState() {
+    try {
+      var r = await fetch("/api/state");
+      if (r.ok) applyState(await r.json());
+    } catch (err) { /* ignore */ }
+  }
+  setInterval(pollState, 150);
+
+  document.getElementById("applyBtn").addEventListener("click", async function () {
+    try {
+      var r = await fetch("/api/destination", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: destInput.value })
+      });
+      var s = await r.json();
+      if (s && s.error) statusText.textContent = s.error;
+      applyState(s);
+    } catch (err) {
+      statusText.textContent = "Ошибка запроса";
+    }
+  });
+
+  document.getElementById("browseBtn").addEventListener("click", async function () {
+    statusText.textContent = "Открыт диалог выбора папки…";
+    try {
+      var r = await fetch("/api/destination/browse", { method: "POST" });
+      var s = await r.json();
+      if (s && s.error) statusText.textContent = s.error;
+      applyState(s);
+    } catch (err) {
+      statusText.textContent = "Ошибка запроса";
+    }
+  });
+
+  // клик по якорю: снять фокус с полей ввода, вернуть его окну
+  document.getElementById("anchor").addEventListener("mousedown", function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    window.focus();
+  });
+
+  pollState();
+})();
+</script>
+</body>
+</html>

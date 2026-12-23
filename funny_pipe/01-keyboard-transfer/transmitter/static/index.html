@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>FunnyPipe Transmitter</title>
+<style>
+  body {
+    margin: 0; padding: 16px; background: #f5f5f5; color: #111;
+    font-family: "Segoe UI", Arial, sans-serif; font-size: 13px;
+  }
+  h1 { font-size: 18px; margin: 0 0 12px 0; }
+  .box {
+    background: #fff; border: 1px solid #ccc; border-radius: 4px;
+    padding: 10px; margin-bottom: 10px; max-width: 860px;
+  }
+  .box label { display: block; margin-bottom: 6px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  input[type=text] { font-size: 13px; padding: 2px 4px; }
+  button { font-size: 13px; padding: 5px 12px; cursor: pointer; }
+  #selection { margin-top: 6px; color: #444; }
+  #statusLine { font-weight: 600; font-size: 14px; }
+  #detailLine { margin-top: 4px; color: #444; }
+  #checkMsg { margin-top: 6px; color: #444; }
+  #preview { max-width: 100%; margin-top: 8px; border: 1px solid #888; display: none; }
+  .st-idle { color: #555; }
+  .st-running { color: #a60; }
+  .st-done { color: #070; }
+  .st-error { color: #b00; }
+</style>
+</head>
+<body>
+  <h1>FunnyPipe — передатчик</h1>
+
+  <div class="box">
+    <label>Файлы (можно несколько):
+      <input type="file" id="fileInput" multiple>
+    </label>
+    <label>Или папка целиком:
+      <input type="file" id="dirInput" webkitdirectory multiple>
+    </label>
+    <div id="selection">Файлы не выбраны</div>
+  </div>
+
+  <div class="box">
+    <div class="row">
+      <label>Окно-цель (часть заголовка):
+        <input type="text" id="titleInput" value="FunnyPipe Receiver" size="28" spellcheck="false">
+      </label>
+      <label>Пауза между нажатиями, с:
+        <input type="text" id="delayInput" value="0.002" size="7" spellcheck="false">
+      </label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="checkBtn" type="button">Проверить кадр</button>
+      <button id="sendBtn" type="button">Передать</button>
+    </div>
+    <div id="checkMsg"></div>
+  </div>
+
+  <div class="box">
+    <div id="statusLine" class="st-idle">Готов</div>
+    <div id="detailLine"></div>
+    <img id="preview" alt="Кадр окна-цели">
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var fileInput = document.getElementById("fileInput");
+  var dirInput = document.getElementById("dirInput");
+  var titleInput = document.getElementById("titleInput");
+  var delayInput = document.getElementById("delayInput");
+  var selectionEl = document.getElementById("selection");
+  var statusLine = document.getElementById("statusLine");
+  var detailLine = document.getElementById("detailLine");
+  var checkMsg = document.getElementById("checkMsg");
+  var preview = document.getElementById("preview");
+  var sendBtn = document.getElementById("sendBtn");
+  var checkBtn = document.getElementById("checkBtn");
+
+  // восстановление настроек
+  try {
+    var savedTitle = localStorage.getItem("fp_title");
+    var savedDelay = localStorage.getItem("fp_delay");
+    if (savedTitle) titleInput.value = savedTitle;
+    if (savedDelay) delayInput.value = savedDelay;
+  } catch (e) { /* ignore */ }
+
+  function collectFiles() {
+    var out = [];
+    var i;
+    for (i = 0; i < fileInput.files.length; i++) {
+      var f = fileInput.files[i];
+      out.push({ file: f, path: f.name });
+    }
+    for (i = 0; i < dirInput.files.length; i++) {
+      var g = dirInput.files[i];
+      out.push({ file: g, path: g.webkitRelativePath || g.name });
+    }
+    return out;
+  }
+
+  function updateSelection() {
+    var items = collectFiles();
+    if (!items.length) {
+      selectionEl.textContent = "Файлы не выбраны";
+      return;
+    }
+    var total = 0;
+    var names = [];
+    for (var i = 0; i < items.length; i++) {
+      total += items[i].file.size;
+      if (names.length < 6) names.push(items[i].path);
+    }
+    selectionEl.textContent = "Выбрано: " + items.length + " файл(ов), " + total +
+      " Б — " + names.join(", ") + (items.length > names.length ? " …" : "");
+  }
+  fileInput.addEventListener("change", updateSelection);
+  dirInput.addEventListener("change", updateSelection);
+
+  function fmtInt(n) { return String(Math.round(Number(n) || 0)); }
+
+  function applyStatus(s) {
+    if (!s) return;
+    statusLine.className = "st-" + (s.status === "running" ? "running" : s.status);
+    statusLine.textContent = (s.status === "running" ? "Идёт передача: " : s.status === "done" ? "Готово: " :
+      s.status === "error" ? "Ошибка: " : "") + (s.message || s.status);
+    var parts = [];
+    if (s.total_bytes) {
+      parts.push("отправлено " + fmtInt(s.sent_bytes) + " / " + fmtInt(s.total_bytes) + " Б");
+    }
+    if (s.total_frames) {
+      parts.push("кадров " + fmtInt(s.sent_frames) + " / " + fmtInt(s.total_frames));
+    }
+    if (s.screen_status) {
+      parts.push("экран: " + (100 * (Number(s.screen_progress) || 0)).toFixed(1) + "% (" + s.screen_status + ")");
+    }
+    if (s.window) parts.push("окно: " + s.window);
+    detailLine.textContent = parts.join(" · ");
+    sendBtn.disabled = (s.status === "running");
+  }
+
+  async function pollStatus() {
+    try {
+      var r = await fetch("/api/status");
+      if (r.ok) applyStatus(await r.json());
+    } catch (err) { /* ignore */ }
+  }
+  setInterval(pollStatus, 250);
+  pollStatus();
+
+  sendBtn.addEventListener("click", async function () {
+    var items = collectFiles();
+    if (!items.length) {
+      statusLine.className = "st-error";
+      statusLine.textContent = "Ошибка: выберите файлы или папку";
+      return;
+    }
+    var title = titleInput.value.trim() || "FunnyPipe Receiver";
+    var delay = delayInput.value.trim() || "0.002";
+    try {
+      localStorage.setItem("fp_title", title);
+      localStorage.setItem("fp_delay", delay);
+    } catch (e) { /* ignore */ }
+
+    var fd = new FormData();
+    fd.append("window_title", title);
+    fd.append("delay", delay);
+    fd.append("paths", JSON.stringify(items.map(function (it) { return it.path; })));
+    for (var i = 0; i < items.length; i++) {
+      fd.append("files", items[i].file, items[i].file.name);
+    }
+
+    sendBtn.disabled = true;
+    statusLine.className = "st-running";
+    statusLine.textContent = "Запуск…";
+    try {
+      var r = await fetch("/api/send", { method: "POST", body: fd });
+      var j = await r.json();
+      if (!j.ok) {
+        statusLine.className = "st-error";
+        statusLine.textContent = "Ошибка: " + (j.message || ("HTTP " + r.status));
+        sendBtn.disabled = false;
+      } else {
+        applyStatus(j.state);
+      }
+    } catch (err) {
+      statusLine.className = "st-error";
+      statusLine.textContent = "Ошибка запроса: " + err;
+      sendBtn.disabled = false;
+    }
+  });
+
+  checkBtn.addEventListener("click", async function () {
+    checkMsg.textContent = "Проверка…";
+    try {
+      var title = titleInput.value.trim() || "FunnyPipe Receiver";
+      var r = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ window_title: title })
+      });
+      var j = await r.json();
+      checkMsg.textContent = (j.ok ? "OK: " : "Внимание: ") + (j.message || "");
+      if (j.preview) {
+        preview.src = j.preview;
+        preview.style.display = "block";
+      }
+    } catch (err) {
+      checkMsg.textContent = "Ошибка запроса: " + err;
+    }
+  });
+})();
+</script>
+</body>
+</html>
