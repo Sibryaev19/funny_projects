@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>img_translator_v2 — передатчик</title>
+<link rel="stylesheet" href="/shared/picker.css">
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --panel: #ffffff;
+    --line: #d9e0ea;
+    --line-soft: #e9eef5;
+    --text: #1b2430;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-hover: #1d4fd8;
+    --ok: #15803d;
+    --err: #b42318;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 0 18px 18px; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+  }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 13.5px; margin: 0 0 8px; font-weight: 650; }
+  button {
+    height: 32px; padding: 0 12px; font: inherit; color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: background .12s, border-color .12s;
+  }
+  button:hover:not(:disabled) { background: #f5f8fc; border-color: #c4cfdf; }
+  button:disabled { opacity: .5; cursor: default; }
+  button[hidden] { display: none; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.danger:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; color: var(--err); }
+  button.link {
+    height: auto; padding: 0; border: 0; background: none; color: var(--accent);
+    font-size: 12px; text-decoration: underline;
+  }
+  button.link:hover:not(:disabled) { background: none; border: 0; color: var(--accent-hover); }
+  input, select {
+    font: inherit; color: var(--text); height: 30px; padding: 0 7px;
+    border: 1px solid var(--line); border-radius: 7px; background: #fff; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, .12); }
+
+  .grow { flex: 1; min-width: 8px; }
+  .msg { font-size: 12px; color: var(--muted); }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  #infoSub:empty, #canvasScaleInfo:empty, #numberHint:empty, #setupMsg:empty { display: none; }
+
+  /* ---------- шапка + мини-окно настроек ---------- */
+  .top-head {
+    position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+    padding: 12px 0;
+  }
+  .top-head .sub { color: var(--muted); font-size: 12px; }
+  .pop {
+    position: absolute; top: calc(100% + 4px); right: 0; z-index: 50;
+    width: 520px; max-width: calc(100vw - 36px);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    box-shadow: 0 14px 36px rgba(30, 50, 80, .2);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .pop[hidden] { display: none; }
+  .pop-head { display: flex; align-items: center; gap: 10px; }
+  .pop-head h2 { margin: 0; }
+  .pop-close { width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted); }
+  .group-title { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 9px 12px; }
+  .fields.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field label { color: var(--muted); font-size: 12px; }
+  .field input[type=number] { width: 100%; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field.wide input { width: 100%; }
+  .pop-hint { color: var(--muted); font-size: 12px; }
+  .settings-actions { display: flex; align-items: center; gap: 10px; margin-top: 2px; flex-wrap: wrap; }
+
+  /* ---------- настройка: одна колонка, прокрутка у страницы ---------- */
+  #setupView { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+    box-shadow: 0 2px 8px rgba(30, 50, 80, .04); min-width: 0;
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .panel-head h2 { margin: 0; }
+  .queue-meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  .queue-list {
+    list-style: none; margin: 0; padding: 0; max-height: 230px; overflow: auto;
+    border: 1px solid var(--line-soft); border-radius: 8px; background: #fafcff;
+  }
+  .queue-list li {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line-soft);
+  }
+  .queue-list li:last-child { border-bottom: 0; }
+  .queue-list .q-name { font-weight: 600; white-space: nowrap; }
+  .queue-list .q-path { color: var(--muted); font-family: Consolas, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .queue-list .q-remove { height: 24px; width: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
+  .queue-empty { color: var(--muted); padding: 16px 12px; text-align: center; font-size: 12.5px; }
+  .img-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 18px; }
+  .img-fields input[type=number] { width: 110px; }
+  .capacity-info { color: var(--muted); font-size: 12px; margin: 0 0 7px auto; }
+  .hint-line { color: var(--muted); font-size: 12px; }
+
+  /* ---------- картинка + панель управления: общие для настройки и передачи ---------- */
+  #stageWrap { display: flex; flex-direction: column; gap: 9px; }
+  .pic-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap;
+  }
+  .pic-head h2 { margin: 0; }
+  .preview-meta { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+  #stage { display: block; }
+  #canvas {
+    display: block; margin: 0 auto; image-rendering: pixelated; background: #fff; outline: none;
+    box-shadow: 0 2px 10px rgba(20, 30, 50, .14);
+  }
+  #panel {
+    flex: 0 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 9px 12px; display: flex; flex-direction: column; gap: 6px;
+    box-shadow: 0 2px 10px rgba(30, 50, 80, .06);
+  }
+  #infoMain { font-size: 13.5px; font-weight: 600; }
+  #infoSub { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+  #canvasScaleInfo { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+  #canvasScaleInfo.warn { color: var(--err); font-weight: 600; }
+  #numberHint { color: #a60; font-family: Consolas, monospace; font-size: 12px; }
+  .bar-row { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+  .bar-buttons { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  .bar-buttons button { height: 36px; padding: 0 18px; }
+
+  /* ---------- передача / полный экран: верх скрыт, картинка вписана в окно ---------- */
+  body.transfer-mode { overflow: hidden; padding: 10px 12px; }
+  body.transfer-mode #stageWrap { height: 100%; }
+  body.transfer-mode .setup-only, #stageWrap:fullscreen .setup-only { display: none !important; }
+  body.transfer-mode #stage, #stageWrap:fullscreen #stage {
+    flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    background: #e6e9ee; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow: hidden;
+  }
+  body.transfer-mode #canvas, #stageWrap:fullscreen #canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; }
+  body.transfer-mode #canvas { cursor: pointer; }
+  #stageWrap:fullscreen { display: flex; flex-direction: column; gap: 9px; padding: 10px; background: #1f2733; }
+  #stageWrap:fullscreen #stage { background: #111823; border-color: #2c394d; }
+</style>
+</head>
+<body>
+
+<!-- ================= ШАПКА + МИНИ-ОКНО НАСТРОЕК ================= -->
+<header class="top-head setup-only">
+  <h1>img_translator_v2 — передатчик</h1>
+  <span class="sub">выбор файлов и параметров, затем передача</span>
+  <div class="grow"></div>
+  <button id="btnSettings" type="button" onclick="setSettingsPop(settingsPop.hidden)" title="Параметры settings.yaml">⚙ Настройки</button>
+
+  <div class="pop" id="settingsPop" hidden>
+    <div class="pop-head">
+      <h2>Настройки</h2>
+      <div class="grow"></div>
+      <button class="pop-close" type="button" onclick="setSettingsPop(false)" title="Закрыть">✕</button>
+    </div>
+
+    <div class="group-title">Значения по умолчанию</div>
+    <div class="fields four">
+      <div class="field">
+        <label for="defGridW">Сетка, ширина</label>
+        <input id="defGridW" type="number" min="16" max="512" step="8">
+      </div>
+      <div class="field">
+        <label for="defGridH">Сетка, высота</label>
+        <input id="defGridH" type="number" min="16" max="512" step="8">
+      </div>
+      <div class="field">
+        <label for="defCellPx">Ячейка, px</label>
+        <input id="defCellPx" type="number" min="2" max="32">
+      </div>
+      <div class="field">
+        <label for="defColors">Цветов</label>
+        <select id="defColors">
+          <option value="2">2</option>
+          <option value="4">4</option>
+          <option value="8">8</option>
+          <option value="16">16</option>
+        </select>
+      </div>
+    </div>
+    <div><button class="link" type="button" onclick="takeCurrentAsDefaults()">взять текущие с страницы</button></div>
+
+    <div class="fields">
+      <div class="field wide">
+        <label for="defFolder">Папка по умолчанию для проводника (пусто — домашняя)</label>
+        <input id="defFolder" type="text" placeholder="например, D:\transfer" spellcheck="false">
+      </div>
+      <div class="field wide">
+        <label for="defLastPath">Последний путь в проводнике (обновляется сам)</label>
+        <input id="defLastPath" type="text" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="defMaxZipMb">Лимит архива, МБ</label>
+        <input id="defMaxZipMb" type="number" min="1" max="65536">
+      </div>
+    </div>
+    <div class="pop-hint">Значения картинки применяются при следующем открытии страницы; лимит архива — к следующей передаче.</div>
+    <div class="settings-actions">
+      <button type="button" id="btnSaveSettings" class="primary" onclick="saveSettings()">Сохранить</button>
+      <span class="msg" id="settingsMsg"></span>
+    </div>
+  </div>
+</header>
+
+<!-- ================= НАСТРОЙКА: ФАЙЛЫ И ПАРАМЕТРЫ КАРТИНКИ ================= -->
+<div id="setupView" class="setup-only">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Что передавать</h2>
+      <button id="btnPick" type="button" onclick="openPicker()">Выбрать файлы и папки…</button>
+    </div>
+    <div class="queue-meta" id="queueMeta"></div>
+    <ul class="queue-list" id="paths"></ul>
+  </section>
+
+  <section class="panel">
+    <h2>Параметры изображения</h2>
+    <div class="img-fields">
+      <div class="field">
+        <label for="gridW">Сетка, ширина</label>
+        <input id="gridW" type="number" value="192" min="16" max="512" step="8">
+      </div>
+      <div class="field">
+        <label for="gridH">Сетка, высота</label>
+        <input id="gridH" type="number" value="128" min="16" max="512" step="8">
+      </div>
+      <div class="field">
+        <label for="cellPx">Ячейка, px</label>
+        <input id="cellPx" type="number" value="5" min="2" max="32">
+      </div>
+      <div class="field">
+        <label for="paletteN">Цветов</label>
+        <select id="paletteN">
+          <option value="2">2</option>
+          <option value="4">4</option>
+          <option value="8">8</option>
+          <option value="16">16</option>
+        </select>
+      </div>
+      <div class="capacity-info" id="capacityInfo"></div>
+    </div>
+  </section>
+</div>
+
+<!-- ================= КАРТИНКА + ПАНЕЛЬ УПРАВЛЕНИЯ (ВСЕГДА ПОД КАРТИНКОЙ) ================= -->
+<div id="stageWrap">
+  <div class="pic-head setup-only">
+    <h2>Картинка</h2>
+    <span class="preview-meta" id="previewMeta"></span>
+  </div>
+  <div id="stage"><canvas id="canvas" width="960" height="640" tabindex="0"></canvas></div>
+  <div id="panel">
+    <div id="infoMain">Выбери файлы или папки и нажми «Передать».</div>
+    <div id="infoSub"></div>
+    <div id="canvasScaleInfo"></div>
+    <div id="numberHint"></div>
+    <div class="msg" id="setupMsg"></div>
+    <div class="bar-row">
+      <div class="bar-buttons">
+        <button class="primary" id="btnTransmit" type="button" onclick="transmit()">Передать</button>
+        <button type="button" id="btnTransferBack" onclick="backToSetup()" hidden>← К файлам</button>
+        <button type="button" id="btnTransferClear" class="danger" onclick="clearAll()">Очистить</button>
+        <button type="button" id="btnFull" onclick="goFullscreen()" title="Во весь экран">⛶ Во весь экран</button>
+      </div>
+    </div>
+  </div>
+  <div class="hint-line setup-only">Картинка показана 1:1 в пикселях (W×cell × H×cell); если она шире или выше окна — прокручивай страницу. Во время передачи картинка вписывается в окно.</div>
+</div>
+
+<script src="/shared/picker.js"></script>
+<script>
+let session = null;          // мета передачи с сервера: {sid, total, zip_size, palette, grid}
+let frameCache = new Map();  // index -> rows (пара кадров, не вся передача)
+let pending = new Map();     // index -> Promise<rows>
+let current = 0;
+let finished = false;        // последний кадр показан, страница вернулась к дефолту
+let PALETTES = {};           // {2: [[r,g,b],...], ...} с сервера
+let curPalette = 16;         // палитра, которой закодированы кадры
+let numberBuf = "";          // набранный номер кадра (1-based)
+let selectedPaths = [];
+let settingsState = null;
+const IDLE_INFO = 'Выбери файлы или папки и нажми «Передать».';
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('setupMsg');
+const settingsMsgEl = document.getElementById('settingsMsg');
+const infoMainEl = document.getElementById('infoMain');
+const infoSubEl = document.getElementById('infoSub');
+const canvasScaleInfoEl = document.getElementById('canvasScaleInfo');
+const hintEl = document.getElementById('numberHint');
+const pathsEl = document.getElementById('paths');
+const queueMetaEl = document.getElementById('queueMeta');
+const previewMetaEl = document.getElementById('previewMeta');
+const settingsPop = document.getElementById('settingsPop');
+const btnSettings = document.getElementById('btnSettings');
+const btnTransferBack = document.getElementById('btnTransferBack');
+
+function setStatus(text) {
+  statusEl.textContent = text;
+}
+function setSettingsMsg(text, cls) {
+  settingsMsgEl.textContent = text || '';
+  settingsMsgEl.className = 'msg' + (cls ? ' ' + cls : '');
+}
+function setTransferInfo(main, sub) {
+  if (main !== undefined && main !== null) infoMainEl.textContent = main;
+  if (sub !== undefined && sub !== null) infoSubEl.textContent = sub;
+}
+
+// ---- режимы: настройка (страница прокручивается) / передача (картинка вписана в окно) ----
+function isTransferMode() { return document.body.classList.contains('transfer-mode'); }
+// картинка вписана (не 1:1): передача или полный экран
+function isFitted() { return isTransferMode() || !!document.fullscreenElement; }
+
+function setTransferMode(on) {
+  document.body.classList.toggle('transfer-mode', on);
+  btnTransferBack.hidden = !on;
+  if (on) setSettingsPop(false);
+  window.scrollTo(0, 0);
+  if (on) {
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (_e) {}
+    try { canvas.focus(); } catch (_e) {}
+  }
+  requestAnimationFrame(updateCanvasScaleInfo);
+}
+
+function openPicker() {
+  if (!window.FsPicker) return;
+  window.FsPicker.open({
+    mode: 'files',
+    onSelect: (paths) => {
+      (paths || []).forEach((p) => {
+        if (!selectedPaths.includes(p)) selectedPaths.push(p);
+      });
+      renderPaths();
+    },
+  });
+}
+
+fetch('/api/palettes').then(r => r.json()).then(d => { PALETTES = d; loadInitial(); });
+
+async function loadInitial() {
+  try {
+    const [sRes, cRes] = await Promise.all([fetch('/api/settings'), fetch('/api/config')]);
+    const s = await sRes.json();
+    const cfg = await cRes.json();
+    settingsState = s;
+    const tx = s.transmitter || {};
+    document.getElementById('gridW').value = tx.grid_w ?? cfg.grid_w;
+    document.getElementById('gridH').value = tx.grid_h ?? cfg.grid_h;
+    document.getElementById('cellPx').value = tx.cell_px ?? cfg.cell_px;
+    document.getElementById('paletteN').value = String(tx.colors ?? cfg.colors);
+    curPalette = parseInt(document.getElementById('paletteN').value, 10) || 16;
+    if (cfg.default_folder) {
+      selectedPaths = [cfg.default_folder];
+      renderPaths();
+    }
+  } catch (_e) {}
+  updateCapacity();
+  renderPreview();
+}
+
+function paletteColor(n, idx) {
+  const c = (PALETTES[String(n)] || [[255,255,255]])[idx] || [255,255,255];
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+function basename(path) {
+  const parts = String(path).split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : path;
+}
+
+function renderPaths() {
+  pathsEl.innerHTML = '';
+  queueMetaEl.textContent = selectedPaths.length
+    ? `В очереди: ${selectedPaths.length} (файлы и папки)` : 'Очередь пуста';
+  if (!selectedPaths.length) {
+    const li = document.createElement('li');
+    li.className = 'queue-empty';
+    li.style.display = 'block';
+    li.style.justifyContent = 'center';
+    li.textContent = 'Нажми «Выбрать файлы и папки…», чтобы добавить что передать.';
+    pathsEl.appendChild(li);
+    return;
+  }
+  selectedPaths.forEach((p, i) => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'q-name';
+    name.textContent = basename(p);
+    const path = document.createElement('span');
+    path.className = 'q-path';
+    path.textContent = p;
+    path.title = p;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'q-remove';
+    btn.textContent = '✕';
+    btn.title = 'Убрать из очереди';
+    btn.onclick = () => { selectedPaths.splice(i, 1); renderPaths(); };
+    li.append(name, path, btn);
+    pathsEl.appendChild(li);
+  });
+}
+
+async function post(url, body, method) {
+  const r = await fetch(url, {
+    method: method || 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
+// ---- мини-окно настроек: поля секции transmitter из settings.yaml ----
+const POP_FIELDS = [
+  ['defGridW', 'grid_w'], ['defGridH', 'grid_h'], ['defCellPx', 'cell_px'], ['defColors', 'colors'],
+  ['defFolder', 'default_folder'], ['defLastPath', 'last_path'], ['defMaxZipMb', 'max_zip_mb'],
+];
+
+function fillSettingsFields(tx) {
+  for (const [id, key] of POP_FIELDS) {
+    const v = tx[key];
+    document.getElementById(id).value = (v === undefined || v === null) ? '' : String(v);
+  }
+}
+
+// при каждом открытии поля читаются с сервера — как в файле сейчас
+async function setSettingsPop(open) {
+  settingsPop.hidden = !open;
+  if (!open) return;
+  setSettingsMsg('', '');
+  try {
+    const r = await fetch('/api/settings');
+    settingsState = await r.json();
+    fillSettingsFields(settingsState.transmitter || {});
+  } catch (e) {
+    setSettingsMsg('Не удалось загрузить настройки: ' + e.message, 'err');
+  }
+}
+
+async function saveSettings() {
+  setSettingsMsg('Сохранение…', '');
+  try {
+    const patch = {
+      transmitter: {
+        grid_w: parseInt(document.getElementById('defGridW').value, 10),
+        grid_h: parseInt(document.getElementById('defGridH').value, 10),
+        cell_px: parseInt(document.getElementById('defCellPx').value, 10),
+        colors: parseInt(document.getElementById('defColors').value, 10),
+        default_folder: document.getElementById('defFolder').value.trim(),
+        last_path: document.getElementById('defLastPath').value.trim(),
+        max_zip_mb: parseInt(document.getElementById('defMaxZipMb').value, 10),
+      },
+    };
+    const saved = await post('/api/settings', patch, 'PUT');
+    settingsState = saved;
+    fillSettingsFields(saved.transmitter || {});
+    setSettingsMsg('Сохранено', 'ok');
+  } catch (e) {
+    setSettingsMsg('Ошибка: ' + e.message, 'err');
+  }
+}
+
+function takeCurrentAsDefaults() {
+  document.getElementById('defGridW').value = document.getElementById('gridW').value;
+  document.getElementById('defGridH').value = document.getElementById('gridH').value;
+  document.getElementById('defCellPx').value = document.getElementById('cellPx').value;
+  document.getElementById('defColors').value = document.getElementById('paletteN').value;
+  setSettingsMsg('Текущие значения скопированы — нажми «Сохранить»', '');
+}
+
+document.addEventListener('click', (e) => {
+  if (settingsPop.hidden) return;
+  if (settingsPop.contains(e.target) || btnSettings.contains(e.target)) return;
+  setSettingsPop(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !settingsPop.hidden && !isTransferMode()) setSettingsPop(false);
+});
+
+function hintText() {
+  if (!session) return '';
+  if (numberBuf) return `ввод номера кадра: ${numberBuf}_  (Enter — перейти, Backspace — стереть, Esc — сброс)`;
+  return '';
+}
+
+function sessionInfo() {
+  if (!session) return '';
+  return `архив: ${session.zip_size} байт, кадров: ${session.total}, ` +
+         `сетка: ${session.grid[0]}x${session.grid[1]}, цветов: ${session.palette}`;
+}
+
+async function transmit() {
+  if (!selectedPaths.length) {
+    setStatus('Список пуст: сначала выбери файлы или папки.');
+    return;
+  }
+  setStatus('Кодирую…');
+  try {
+    const grid = [parseInt(document.getElementById('gridW').value, 10),
+                  parseInt(document.getElementById('gridH').value, 10)];
+    const palette = parseInt(document.getElementById('paletteN').value, 10);
+    const data = await post('/api/transmit', {paths: selectedPaths, grid, palette});
+    session = data;
+    frameCache.clear();
+    pending.clear();
+    curPalette = data.palette;
+    current = 0;
+    finished = false;
+    numberBuf = '';
+    document.getElementById('btnFull').disabled = false;
+    setTransferMode(true);
+    setStatus('');
+    await showFrame(0);
+  } catch (e) {
+    setStatus('Ошибка передачи: ' + e.message);
+  }
+}
+
+// кадры тянем по одному: сервер хранит zip на диске и кодирует на лету
+async function fetchFrame(i) {
+  if (frameCache.has(i)) return frameCache.get(i);
+  if (!pending.has(i)) {
+    pending.set(i, fetch(`/api/frame?sid=${session.sid}&i=${i}`)
+      .then(async r => {
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+        return r.json();
+      })
+      .then(d => {
+        frameCache.set(i, d.rows);
+        pending.delete(i);
+        if (frameCache.size > 8) frameCache.delete(frameCache.keys().next().value);
+        return d.rows;
+      })
+      .catch(e => { pending.delete(i); throw e; }));
+  }
+  return pending.get(i);
+}
+
+function prefetch(i) {
+  if (session && i >= 0 && i < session.total) fetchFrame(i).catch(() => {});
+}
+
+async function showFrame(i) {
+  if (!session) return;
+  let rows;
+  try {
+    rows = await fetchFrame(i);
+  } catch (e) {
+    setTransferInfo(`Ошибка кадра ${i + 1}: ${e.message}`, '');
+    return;
+  }
+  if (!session) return;
+  current = i;
+  finished = false;
+  drawCellsTo(canvas, ctx, rows[0].length, rows.length, (x, y) => {
+    const ch = rows[y][x];
+    if (ch === 'M') return '#f0f';
+    return paletteColor(curPalette, parseInt(ch, 16));
+  });
+  prefetch(i + 1);
+  setTransferInfo(
+    `кадр ${i + 1} / ${session.total} · клик по картинке — следующий · номер + Enter — переход к кадру`,
+    sessionInfo()
+  );
+  hintEl.textContent = hintText();
+  requestAnimationFrame(updateCanvasScaleInfo);
+}
+
+function nextFrame() {
+  if (!session || finished) return;
+  if (current < session.total - 1) {
+    showFrame(current + 1);
+  } else {
+    const total = session.total;
+    finished = true;
+    numberBuf = '';
+    renderPreview();
+    setTransferInfo(
+      `Передача завершена: показано ${total} кадров. Дефолтная картинка.`,
+      'Ввод номера + Enter по-прежнему переходит к кадру.'
+    );
+    hintEl.textContent = '';
+  }
+}
+
+function finishSession() {
+  session = null;
+  frameCache.clear();
+  pending.clear();
+  numberBuf = '';
+  current = 0;
+  finished = false;
+  hintEl.textContent = '';
+}
+
+function jumpTo(i) {
+  if (!session) return;
+  if (!(i >= 0 && i < session.total)) {
+    setTransferInfo(`Номер кадра вне диапазона: 1..${session.total}`, sessionInfo());
+    return;
+  }
+  numberBuf = '';
+  showFrame(i);
+}
+
+function backToSetup() {
+  finishSession();
+  renderPreview();
+  setTransferMode(false);
+  canvasScaleInfoEl.textContent = '';
+  canvasScaleInfoEl.className = '';
+  setStatus('');
+  setTransferInfo(IDLE_INFO, '');
+}
+function clearAll() {
+  finishSession();
+  selectedPaths = [];
+  renderPaths();
+  renderPreview();
+  setTransferMode(false);
+  canvasScaleInfoEl.textContent = '';
+  canvasScaleInfoEl.className = '';
+  setStatus('');
+  setTransferInfo(IDLE_INFO, '');
+}
+
+// ---- предпросмотр структуры кадра (дефолтная цветная картинка) ----
+const BORDER = 2, MARGIN = 1, FINDER = 7, HEADER_BITS = 112;
+
+function finderBlack(x, y) {
+  return x === 0 || x === FINDER - 1 || y === 0 || y === FINDER - 1 ||
+         (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+}
+
+function drawCellsTo(cv, c, w, h, colorAt) {
+  const cell = parseInt(document.getElementById('cellPx').value, 10) || 5;
+  cv.width = w * cell;
+  cv.height = h * cell;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      c.fillStyle = colorAt(x, y);
+      c.fillRect(x * cell, y * cell, cell, cell);
+    }
+  }
+}
+// совместимость с прежним именем
+function drawCells(w, h, colorAt) { drawCellsTo(canvas, ctx, w, h, colorAt); }
+
+function paintPreview() {
+  const w = parseInt(document.getElementById('gridW').value, 10);
+  const h = parseInt(document.getElementById('gridH').value, 10);
+  const n = parseInt(document.getElementById('paletteN').value, 10);
+  if (!(w >= 16 && w <= 512 && h >= 16 && h <= 512)) return;
+  curPalette = n;
+  const innerW = w - 2 * (BORDER + MARGIN);
+  const innerH = h - 2 * (BORDER + MARGIN);
+  const headerRows = Math.ceil(HEADER_BITS / innerW);
+  const headerY0 = BORDER + MARGIN + FINDER;
+  drawCellsTo(canvas, ctx, w, h, (x, y) => {
+    const inBorder = x < BORDER || y < BORDER || x >= w - BORDER || y >= h - BORDER;
+    if (inBorder) return '#f0f';
+    const ix = x - BORDER - MARGIN, iy = y - BORDER - MARGIN;
+    let fx = -1, fy = -1;
+    if (ix < FINDER && iy < FINDER) { fx = ix; fy = iy; }
+    else if (ix >= innerW - FINDER && iy < FINDER) { fx = ix - (innerW - FINDER); fy = iy; }
+    else if (ix < FINDER && iy >= innerH - FINDER) { fx = ix; fy = iy - (innerH - FINDER); }
+    if (fx >= 0) return finderBlack(fx, fy) ? '#000' : '#fff';
+    const inHeader = y >= headerY0 && y < headerY0 + headerRows;
+    if (inHeader) return '#cde';
+    return paletteColor(n, (ix + iy) % n);
+  });
+}
+
+function renderPreview() {
+  updatePreviewMeta();
+  paintPreview(canvas);
+  hintEl.textContent = hintText();
+  requestAnimationFrame(updateCanvasScaleInfo);
+}
+
+function updatePreviewMeta() {
+  if (!previewMetaEl) return;
+  const w = parseInt(document.getElementById('gridW').value, 10);
+  const h = parseInt(document.getElementById('gridH').value, 10);
+  const cell = parseInt(document.getElementById('cellPx').value, 10);
+  if (!(w >= 16 && w <= 512 && h >= 16 && h <= 512) || !(cell >= 2 && cell <= 32)) {
+    previewMetaEl.textContent = 'некорректные параметры';
+    return;
+  }
+  previewMetaEl.textContent = `размер: ${w * cell} × ${h * cell} px · сетка ${w} × ${h} · ячейка ${cell} px`;
+}
+
+// строка «на экране: …» — только когда картинка вписана в окно (передача / полный экран)
+function updateCanvasScaleInfo() {
+  if (!canvasScaleInfoEl) return;
+  canvasScaleInfoEl.textContent = '';
+  canvasScaleInfoEl.className = '';
+  if (!isFitted()) return;
+  if (!canvas.width || !canvas.height) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const w = parseInt(document.getElementById('gridW').value, 10) || 1;
+  const h = parseInt(document.getElementById('gridH').value, 10) || 1;
+  const cell = parseInt(document.getElementById('cellPx').value, 10) || 1;
+  const down = rect.width + 1 < canvas.width || rect.height + 1 < canvas.height;
+  const eff = Math.min(rect.width / w, rect.height / h);
+  let text = down
+    ? `на экране: ${Math.round(rect.width)}×${Math.round(rect.height)} px (подогнано под окно; ≈${eff.toFixed(1)} px/ячейка вместо ${cell})`
+    : `на экране: ${Math.round(rect.width)}×${Math.round(rect.height)} px (1:1; ${cell} px/ячейка)`;
+  let warn = false;
+  if (eff < 3) {
+    warn = true;
+    text += ' — меньше 3 px/ячейка, приёмник может не распознать';
+  }
+  canvasScaleInfoEl.textContent = text;
+  canvasScaleInfoEl.className = warn ? 'warn' : '';
+}
+
+window.addEventListener('resize', () => requestAnimationFrame(updateCanvasScaleInfo));
+document.addEventListener('fullscreenchange', () => {
+  setSettingsPop(false);
+  requestAnimationFrame(updateCanvasScaleInfo);
+});
+
+function goFullscreen() {
+  const el = document.getElementById('stageWrap');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (el.requestFullscreen) el.requestFullscreen();
+}
+
+// ---- действия зрителя: клик по картинке и ввод номера ----
+canvas.addEventListener('click', () => {
+  canvas.focus();
+  nextFrame();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (!session) return;
+  if (!isTransferMode()) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const code = e.code || '';
+  let digit = null;
+  if (/^Digit\d$/.test(code)) digit = code[5];
+  else if (/^Numpad\d$/.test(code)) digit = code[6];
+  else if (/^[0-9]$/.test(e.key)) digit = e.key;
+
+  if (digit !== null) {
+    if (numberBuf.length < 6) numberBuf += digit;
+    e.preventDefault();
+    hintEl.textContent = hintText();
+    return;
+  }
+  if (code === 'Backspace') {
+    numberBuf = numberBuf.slice(0, -1);
+    e.preventDefault();
+    hintEl.textContent = hintText();
+    return;
+  }
+  if (code === 'Escape') {
+    numberBuf = '';
+    e.preventDefault();
+    hintEl.textContent = hintText();
+    return;
+  }
+  if (code === 'Enter' || code === 'NumpadEnter') {
+    if (numberBuf) {
+      e.preventDefault();
+      const n = parseInt(numberBuf, 10);
+      numberBuf = '';
+      jumpTo(n - 1);
+    }
+  }
+});
+
+async function updateCapacity() {
+  const w = parseInt(document.getElementById('gridW').value, 10);
+  const h = parseInt(document.getElementById('gridH').value, 10);
+  const el = document.getElementById('capacityInfo');
+  if (!(w >= 16 && w <= 512 && h >= 16 && h <= 512)) {
+    el.textContent = 'сетка: 16..512 по каждой стороне';
+    return;
+  }
+  try {
+    const n = document.getElementById('paletteN').value;
+    const r = await fetch(`/api/capacity?w=${w}&h=${h}&palette=${n}`);
+    const d = await r.json();
+    el.textContent = r.ok ? `≈ ${d.bytes_per_frame} байт/кадр` : d.detail;
+  } catch { el.textContent = ''; }
+}
+
+for (const id of ['gridW', 'gridH']) {
+  document.getElementById(id).addEventListener('input', () => {
+    updateCapacity();
+    if (!session || finished) renderPreview();
+  });
+}
+document.getElementById('paletteN').addEventListener('change', () => {
+  updateCapacity();
+  if (!session || finished) renderPreview();
+});
+document.getElementById('cellPx').addEventListener('input', () => {
+  if (!session || finished) renderPreview();
+  else showFrame(current);
+});
+updateCapacity();
+renderPaths();
+renderPreview();
+</script>
+</body>
+</html>

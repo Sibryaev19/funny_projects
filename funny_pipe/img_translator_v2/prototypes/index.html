@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Прототипы проводника — img_translator_v2</title>
+<style>
+  body { margin: 0; padding: 32px; background: #eef2f7; color: #1b2430; font: 14px/1.5 "Segoe UI", Arial, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.lead { color: #64748b; margin: 0 0 22px; }
+  .cards { display: grid; gap: 14px; }
+  a.card {
+    display: block; text-decoration: none; color: inherit; background: #fff; border: 1px solid #dbe2ec;
+    border-radius: 12px; padding: 16px 18px; box-shadow: 0 8px 24px rgba(30,50,80,.06);
+    transition: transform .12s, box-shadow .12s, border-color .12s;
+  }
+  a.card:hover { transform: translateY(-2px); border-color: #93b4f5; box-shadow: 0 12px 30px rgba(37,99,235,.12); }
+  .card h2 { margin: 0 0 6px; font-size: 16px; }
+  .card h2 span { color: #2563eb; margin-right: 6px; }
+  .card p { margin: 0; color: #64748b; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Прототипы проводника</h1>
+  <p class="lead">Три варианта выбора файлов и папок. Все работают с реальным диском через <code>/api/fs/*</code>: навигация, сортировка, поиск, множественный выбор. Откройте каждый, покликайте и скажите, что нравится/не нравится.</p>
+  <div class="cards">
+    <a class="card" href="/prototypes/a.html">
+      <h2><span>A</span>Классический проводник — таблица</h2>
+      <p>Как в Windows Explorer: адресная строка с хлебными крошками, диски, таблица с сортируемыми колонками (имя, размер, дата, тип), поиск в шапке, чекбоксы, выбор сохраняется между папками.</p>
+    </a>
+    <a class="card" href="/prototypes/b.html">
+      <h2><span>B</span>Плитка + боковая панель</h2>
+      <p>Тёмная боковая панель с быстрым доступом (дом, диски) и списком выбранного, крупные карточки с иконками, сортировка выпадающим списком, крупная строка поиска.</p>
+    </a>
+    <a class="card" href="/prototypes/c.html">
+      <h2><span>C</span>Двухпанельный: проводник + очередь</h2>
+      <p>Слева плотная таблица файлов, справа живая «Очередь передачи»: что уже выбрано, размеры, удаление из очереди, итоговая кнопка. Сразу видно, что уйдёт в передачу.</p>
+    </a>
+  </div>
+</div>
+</body>
+</html>

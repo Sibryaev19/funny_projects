@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант B — Плитка с боковой панелью</title>
+<style>
+  :root {
+    --side: #182234;
+    --side-soft: #24314a;
+    --side-text: #e7edf7;
+    --bg: #f3f5f9;
+    --card: #ffffff;
+    --line: #e3e8f0;
+    --text: #182230;
+    --muted: #6b7a90;
+    --accent: #2563eb;
+    --accent-soft: #eef4ff;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+  }
+  .app { display: flex; height: 100vh; overflow: hidden; }
+
+  .sidebar {
+    width: 240px; flex: 0 0 240px; background: var(--side); color: var(--side-text);
+    display: flex; flex-direction: column; padding: 16px 12px; gap: 14px; overflow: hidden;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 4px 6px 6px; }
+  .brand .logo {
+    width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #3b82f6, #22c55e);
+    display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px;
+  }
+  .brand b { font-size: 14px; font-weight: 600; }
+  .side-label {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #93a4bf;
+    padding: 0 8px; margin-top: 4px;
+  }
+  .side-nav { display: flex; flex-direction: column; gap: 3px; }
+  .side-nav button {
+    display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 9px; border: 0;
+    border-radius: 8px; background: transparent; color: var(--side-text); font: inherit;
+    text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .side-nav button:hover { background: var(--side-soft); }
+  .side-nav button.active { background: #2f4162; }
+  .side-nav .ic { width: 18px; text-align: center; opacity: .9; }
+  .side-sep { height: 1px; background: #2c3a55; margin: 2px 4px; }
+  .side-sel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .side-sel-list { overflow: auto; flex: 1; margin-top: 6px; }
+  .side-sel-item {
+    display: flex; align-items: center; gap: 7px; padding: 5px 7px; border-radius: 7px;
+    font-size: 12px; color: #dbe5f4;
+  }
+  .side-sel-item:hover { background: var(--side-soft); }
+  .side-sel-item svg { flex: 0 0 auto; }
+  .side-sel-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-empty { color: #8fa2c0; font-size: 12px; padding: 6px 8px; }
+  .side-clear {
+    margin-top: 8px; border: 1px solid #3b4c6b; background: transparent; color: #cdd8ea;
+    border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; font-size: 12px;
+  }
+  .side-clear:hover:not(:disabled) { background: var(--side-soft); }
+  .side-clear:disabled { opacity: .45; cursor: default; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .top {
+    background: #fff; border-bottom: 1px solid var(--line); padding: 14px 20px 12px;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .folder-title { min-width: 0; }
+  .folder-title h1 {
+    margin: 0; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .folder-title .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .search-wrap { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .search-wrap label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .search-wrap input[type=checkbox] { accent-color: var(--accent); }
+  .search {
+    display: flex; align-items: center; gap: 8px; height: 38px; width: min(330px, 32vw);
+    padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc;
+  }
+  .search:focus-within { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+  .search input { border: 0; outline: none; background: transparent; font: inherit; width: 100%; color: var(--text); }
+  .search .clear { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; display: none; }
+
+  .pathbar {
+    display: flex; align-items: center; gap: 8px; padding: 10px 20px; background: #fbfcfe;
+    border-bottom: 1px solid var(--line);
+  }
+  .crumbs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+  .crumbs button {
+    border: 0; background: transparent; padding: 4px 7px; border-radius: 7px; cursor: pointer;
+    color: var(--text); font: inherit; white-space: nowrap;
+  }
+  .crumbs button:hover { background: var(--accent-soft); color: var(--accent); }
+  .crumbs .sep { color: #a8b5c7; }
+  .crumbs .current { font-weight: 600; }
+  .mini-btn {
+    height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    cursor: pointer; font: inherit; color: var(--text); display: inline-flex; align-items: center; gap: 5px;
+  }
+  .mini-btn:hover:not(:disabled) { background: #f5f8fc; border-color: #cbd5e3; }
+  .mini-btn:disabled { opacity: .45; cursor: default; }
+  .sortbox { display: flex; align-items: center; gap: 4px; }
+  .sortbox select {
+    height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; background: #fff;
+    font: inherit; color: var(--text);
+  }
+  .addr-input { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--accent); border-radius: 8px; padding: 0 9px; font: inherit; outline: none; }
+  .banner { padding: 7px 20px; background: #fffbeb; border-bottom: 1px solid #fde68a; color: #8a5b00; font-size: 12px; display: none; }
+  .banner.show { display: block; }
+  .err { padding: 8px 20px; background: #fef2f2; color: #b42318; border-bottom: 1px solid #fecaca; font-size: 12px; display: none; }
+  .err.show { display: block; }
+
+  .content { flex: 1; overflow: auto; padding: 16px 20px 8px; position: relative; }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 10px;
+    cursor: default; position: relative; transition: transform .1s, box-shadow .12s, border-color .12s;
+    user-select: none; min-height: 128px; display: flex; flex-direction: column;
+  }
+  .card:hover { border-color: #c9d5e5; box-shadow: 0 6px 18px rgba(30, 50, 80, .08); transform: translateY(-1px); }
+  .card.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .card .ico { margin-bottom: 8px; }
+  .card .name {
+    font-weight: 600; font-size: 13px; line-height: 1.3; word-break: break-word;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card .rel { color: var(--muted); font-size: 11px; margin-top: 2px; word-break: break-all;
+    display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .meta { color: var(--muted); font-size: 11.5px; margin-top: auto; padding-top: 8px; display: flex; gap: 6px; }
+  .card .meta .dot { opacity: .6; }
+  .card .check {
+    position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; border-radius: 50%;
+    border: 1px solid #b9c6d8; background: #fff; display: grid; place-items: center;
+    color: transparent; font-size: 12px; font-weight: 700;
+  }
+  .card.selected .check { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .empty {
+    height: 100%; min-height: 240px; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; color: var(--muted); gap: 8px; text-align: center;
+  }
+  .empty .big { font-size: 34px; opacity: .45; }
+  .spinner { width: 28px; height: 28px; border: 3px solid #dbe2ec; border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .footer {
+    background: #fff; border-top: 1px solid var(--line); padding: 11px 20px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .footer .info { color: var(--muted); font-size: 12px; }
+  .footer .info b { color: var(--text); }
+  .btn {
+    height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 9px; background: #fff;
+    font: inherit; color: var(--text); cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: #f5f8fc; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #1d4fd8; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+  .btn.ghost:hover:not(:disabled) { background: #f5f8fc; color: var(--text); }
+
+  .overlay { position: fixed; inset: 0; background: rgba(20, 32, 50, .35); display: none; align-items: center; justify-content: center; z-index: 20; padding: 20px; }
+  .overlay.show { display: flex; }
+  .dialog { width: min(620px, 100%); max-height: 80vh; background: #fff; border-radius: 12px; box-shadow: 0 24px 70px rgba(15,30,60,.3); display: flex; flex-direction: column; overflow: hidden; }
+  .dialog h2 { margin: 0; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); }
+  .dialog .body { padding: 12px 16px; overflow: auto; }
+  .dialog .path-item { font-family: Consolas, monospace; font-size: 12px; padding: 5px 8px; border-radius: 6px; background: #f5f8fc; margin-bottom: 5px; word-break: break-all; }
+  .dialog .actions { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="logo">F</div><b>Проводник</b></div>
+    <div class="side-label">Быстрый доступ</div>
+    <nav class="side-nav" id="sideNav"></nav>
+    <div class="side-sep"></div>
+    <div class="side-label" id="sideSelLabel">Выбрано</div>
+    <div class="side-sel">
+      <div class="side-sel-list" id="sideSelList"></div>
+      <button class="side-clear" id="sideClear" type="button" disabled>Очистить выбор</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div class="folder-title">
+        <h1 id="folderName">Загрузка…</h1>
+        <div class="meta" id="folderMeta"></div>
+      </div>
+      <div class="search-wrap">
+        <label title="Искать в подпапках текущей папки"><input type="checkbox" id="recursive"> в подпапках</label>
+        <div class="search">
+          <span style="color:#6b7a90">⌕</span>
+          <input id="search" type="text" placeholder="Поиск по имени…" spellcheck="false" autocomplete="off">
+          <button class="clear" id="searchClear" type="button">×</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pathbar">
+      <button class="mini-btn" id="upBtn" type="button" title="Наверх">↑</button>
+      <div class="crumbs" id="crumbs"></div>
+      <input class="addr-input" id="addrInput" style="display:none" spellcheck="false" autocomplete="off">
+      <button class="mini-btn" id="addrBtn" type="button" title="Ввести путь">✎</button>
+      <button class="mini-btn" id="refreshBtn" type="button" title="Обновить">⟳</button>
+      <div class="sortbox">
+        <select id="sortKey" title="Сортировка">
+          <option value="name">По имени</option>
+          <option value="size">По размеру</option>
+          <option value="mtime">По дате</option>
+          <option value="type">По типу</option>
+        </select>
+        <button class="mini-btn" id="sortDir" type="button" title="Направление сортировки">▲</button>
+      </div>
+    </div>
+
+    <div class="banner" id="banner"></div>
+    <div class="err" id="err"></div>
+
+    <div class="content" id="content">
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty" style="display:none"></div>
+    </div>
+
+    <div class="footer">
+      <span class="info" id="info">Выбрано: <b>0</b></span>
+      <div style="flex:1"></div>
+      <button class="btn ghost" id="addFolder" type="button">Добавить текущую папку</button>
+      <button class="btn primary" id="addSel" type="button" disabled>Добавить выбранные</button>
+    </div>
+  </main>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="dialog">
+    <h2>Будет добавлено в очередь передачи</h2>
+    <div class="body" id="overlayBody"></div>
+    <div class="actions"><button class="btn primary" id="overlayOk" type="button">Понятно</button></div>
+  </div>
+</div>
+
+<script src="/prototypes/proto_common.js"></script>
+<script>
+(function () {
+  "use strict";
+  const P = window.FSProto;
+  const $ = (id) => document.getElementById(id);
+
+  let curPath = "", parentPath = null, homePath = "";
+  let roots = [], entries = [], selected = new Map();
+  let sortKey = "name", sortDir = "asc";
+  let query = "", searchMode = false, recursive = false;
+  let loading = false, error = "";
+  let loadSeq = 0;
+
+  async function load(path, remember) {
+    const seq = ++loadSeq;
+    loading = true; error = ""; render();
+    try {
+      const d = await P.list(path, remember !== false);
+      if (seq !== loadSeq) return;
+      curPath = d.path; parentPath = d.parent; roots = d.roots || []; homePath = d.home || homePath;
+      entries = d.entries || [];
+      searchMode = false; query = "";
+      $("search").value = ""; $("searchClear").style.display = "none";
+      loading = false; render();
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      error = e.message || String(e); loading = false; render();
+    }
+  }
+
+  const runSearch = P.debounce(async function () {
+    const q = $("search").value.trim();
+    $("searchClear").style.display = q ? "inline" : "none";
+    if (!q) { searchMode = false; query = ""; render(); return; }
+    const seq = ++loadSeq;
+    loading = true; error = ""; render();
+    try {
+      const d = await P.search(curPath, q, recursive);
+      if (seq !== loadSeq) return;
+      entries = d.entries || []; searchMode = true; query = q; loading = false; render();
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      error = e.message || String(e); loading = false; render();
+    }
+  }, 220);
+
+  function toggleSelected(e) {
+    if (selected.has(e.path)) selected.delete(e.path);
+    else selected.set(e.path, { path: e.path, name: e.name, is_dir: e.is_dir, size: e.size || 0 });
+    render();
+  }
+
+  function selectedSize() {
+    let s = 0;
+    for (const e of selected.values()) s += e.is_dir ? 0 : (e.size || 0);
+    return s;
+  }
+
+  function renderSidebar() {
+    const nav = $("sideNav");
+    nav.innerHTML = "";
+    if (homePath) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = curPath === homePath ? "active" : "";
+      b.innerHTML = '<span class="ic">🏠</span> Домашняя папка';
+      b.title = homePath;
+      b.onclick = () => load(homePath, true);
+      nav.appendChild(b);
+    }
+    for (const r of roots) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = curPath.toLowerCase().startsWith(r.path.toLowerCase()) ? "active" : "";
+      b.innerHTML = `<span class="ic">💽</span> ${P.esc(r.name)}`;
+      b.title = r.path;
+      b.onclick = () => load(r.path, true);
+      nav.appendChild(b);
+    }
+    const list = $("sideSelList");
+    list.innerHTML = "";
+    const items = Array.from(selected.values());
+    $("sideSelLabel").textContent = "Выбрано · " + items.length;
+    if (!items.length) {
+      list.innerHTML = '<div class="side-empty">Пока ничего не выбрано.<br>Отмечайте файлы и папки кликом.</div>';
+    } else {
+      for (const it of items) {
+        const div = document.createElement("div");
+        div.className = "side-sel-item";
+        div.title = it.path;
+        div.innerHTML = P.iconSvg(it.is_dir ? "folder" : P.kindOf(it), 16);
+        const span = document.createElement("span");
+        span.textContent = it.name;
+        div.appendChild(span);
+        div.onclick = () => { selected.delete(it.path); render(); };
+        div.title = it.path + " (клик — убрать)";
+        list.appendChild(div);
+      }
+    }
+    $("sideClear").disabled = items.length === 0;
+  }
+
+  function renderCrumbs() {
+    const el = $("crumbs");
+    el.innerHTML = "";
+    const parts = P.crumbs(curPath);
+    parts.forEach((c, i) => {
+      if (i > 0) { const s = document.createElement("span"); s.className = "sep"; s.textContent = "›"; el.appendChild(s); }
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = c.name; b.title = c.path;
+      if (i === parts.length - 1) b.className = "current";
+      b.onclick = () => load(c.path, true);
+      el.appendChild(b);
+    });
+    $("upBtn").disabled = !parentPath;
+  }
+
+  function render() {
+    renderSidebar();
+    renderCrumbs();
+    $("err").classList.toggle("show", !!error);
+    $("err").textContent = error ? "Ошибка: " + error : "";
+    $("addrBtn").disabled = false;
+    $("searchClear").style.display = $("search").value.trim() ? "inline" : "none";
+
+    const name = P.basename(curPath) || curPath || "…";
+    $("folderName").textContent = searchMode && query ? `Поиск: «${query}»` : name;
+    $("folderMeta").textContent = searchMode && query
+      ? `${recursive ? "в подпапках" : "в текущей папке"} · найдено: ${entries.length}`
+      : `${curPath} · элементов: ${entries.length}`;
+    const b = $("banner");
+    if (searchMode && query) { b.classList.add("show"); b.textContent = "Результаты поиска по имени; двойной клик по папке откроет её."; }
+    else b.classList.remove("show");
+
+    $("sortDir").textContent = sortDir === "asc" ? "▲" : "▼";
+    $("sortKey").value = sortKey;
+    const sorted = P.sortEntries(entries, sortKey, sortDir);
+    const grid = $("grid");
+    const empty = $("empty");
+    grid.innerHTML = "";
+    grid.style.display = "none";
+    empty.style.display = "none";
+
+    if (loading) {
+      empty.style.display = "flex";
+      empty.innerHTML = '<div class="spinner"></div><div>Загрузка…</div>';
+    } else if (error) {
+      empty.style.display = "flex";
+      empty.innerHTML = '<div class="big">⚠</div><div>Не удалось открыть папку</div>';
+    } else if (!sorted.length) {
+      empty.style.display = "flex";
+      empty.innerHTML = searchMode
+        ? '<div class="big">⌕</div><div>Ничего не найдено</div>'
+        : '<div class="big">∅</div><div>Папка пуста</div>';
+    } else {
+      grid.style.display = "grid";
+      for (const e of sorted) {
+        const card = document.createElement("div");
+        card.className = "card" + (selected.has(e.path) ? " selected" : "");
+        card.title = e.path;
+        card.dataset.path = e.path;
+        const check = document.createElement("div");
+        check.className = "check"; check.textContent = "✓";
+        const ico = document.createElement("div");
+        ico.className = "ico";
+        ico.innerHTML = P.iconSvg(P.kindOf(e), 40);
+        const nm = document.createElement("div");
+        nm.className = "name"; nm.textContent = e.name;
+        card.append(check, ico, nm);
+        if (searchMode && e.rel) {
+          const rel = document.createElement("div");
+          rel.className = "rel"; rel.textContent = e.rel;
+          card.appendChild(rel);
+        }
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        if (e.is_dir) {
+          meta.innerHTML = `<span>Папка</span>`;
+        } else {
+          meta.innerHTML = `<span>${P.esc(P.fmtSize(e.size))}</span><span class="dot">·</span><span>${P.esc(P.fmtDate(e.mtime))}</span>`;
+        }
+        card.appendChild(meta);
+        card.addEventListener("click", () => toggleSelected(e));
+        card.addEventListener("dblclick", () => { if (e.is_dir) load(e.path, true); });
+        grid.appendChild(card);
+      }
+    }
+
+    const n = selected.size;
+    $("info").innerHTML = `Выбрано: <b>${n}</b>` + (n ? ` · ${P.fmtSize(selectedSize())}` : "");
+    $("sideClear").disabled = n === 0;
+    $("addSel").disabled = n === 0;
+    $("addSel").textContent = n ? `Добавить выбранные (${n})` : "Добавить выбранные";
+  }
+
+  function showPicked(paths, title) {
+    $("overlayBody").innerHTML =
+      `<div style="margin-bottom:8px;color:#6b7a90">${P.esc(title)}: ${paths.length}</div>` +
+      paths.map((p) => `<div class="path-item">${P.esc(p)}</div>`).join("");
+    $("overlay").classList.add("show");
+  }
+
+  $("upBtn").onclick = () => { if (parentPath) load(parentPath, true); };
+  $("refreshBtn").onclick = () => load(curPath, false);
+  $("addrBtn").onclick = () => {
+    const inp = $("addrInput"), crumbs = $("crumbs");
+    if (inp.style.display === "none") {
+      inp.value = curPath; inp.style.display = "block"; crumbs.style.display = "none";
+      inp.focus(); inp.select();
+    } else { inp.style.display = "none"; crumbs.style.display = "flex"; }
+  };
+  $("addrInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      const v = ev.target.value.trim();
+      ev.target.style.display = "none"; $("crumbs").style.display = "flex";
+      if (v) load(v, true);
+    } else if (ev.key === "Escape") {
+      ev.target.style.display = "none"; $("crumbs").style.display = "flex";
+    }
+  });
+  $("search").addEventListener("input", runSearch);
+  $("search").addEventListener("keydown", (ev) => { if (ev.key === "Escape") { $("search").value = ""; runSearch(); } });
+  $("searchClear").onclick = () => { $("search").value = ""; runSearch(); };
+  $("recursive").addEventListener("change", (ev) => { recursive = ev.target.checked; if ($("search").value.trim()) runSearch(); });
+  $("sortKey").addEventListener("change", (ev) => { sortKey = ev.target.value; render(); });
+  $("sortDir").onclick = () => { sortDir = sortDir === "asc" ? "desc" : "asc"; render(); };
+  $("sideClear").onclick = () => { selected.clear(); render(); };
+  $("addFolder").onclick = () => {
+    selected.set(curPath, { path: curPath, name: P.basename(curPath) || curPath, is_dir: true, size: 0 });
+    render();
+  };
+  $("addSel").onclick = () => showPicked(Array.from(selected.keys()), "Выбранные объекты");
+  $("overlayOk").onclick = () => $("overlay").classList.remove("show");
+  $("overlay").addEventListener("click", (ev) => { if (ev.target === $("overlay")) $("overlay").classList.remove("show"); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && $("overlay").classList.contains("show")) $("overlay").classList.remove("show");
+  });
+
+  load("", false);
+})();
+</script>
+</body>
+</html>

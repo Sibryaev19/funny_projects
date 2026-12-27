@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>img_translator_v2 — приёмник</title>
+<link rel="stylesheet" href="/shared/picker.css">
+<style>
+  :root {
+    --bg: #f3f5f9; --panel: #fff; --line: #d9e0ea; --line-soft: #e9eef5;
+    --text: #1b2430; --muted: #64748b; --accent: #2563eb; --ok: #15803d; --err: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 18px; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+  }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .wrap { max-width: 940px; }
+  .box {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(30, 50, 80, .04);
+  }
+  .box h2 { font-size: 13.5px; margin: 0 0 9px; font-weight: 650; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 9px 12px; }
+  .fields.three { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 680px) { .fields.three { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .field label { color: var(--muted); font-size: 12px; }
+  input[type=text], input[type=number] {
+    width: 100%; height: 30px; padding: 0 7px; font: inherit; color: var(--text);
+    border: 1px solid var(--line); border-radius: 7px; background: #fff; outline: none;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, .12); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dest-row { display: flex; gap: 7px; }
+  .dest-row input { flex: 1; min-width: 0; }
+  button {
+    height: 32px; padding: 0 12px; font: inherit; color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:hover:not(:disabled) { background: #f5f8fc; border-color: #c4cfdf; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #1d4fd8; border-color: #1d4fd8; }
+  .msg { font-size: 12px; color: var(--muted); }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .actions { display: flex; align-items: center; gap: 9px; margin-top: 11px; flex-wrap: wrap; }
+  .actions button { height: 36px; padding: 0 16px; }
+  #statusLine { font-weight: 650; font-size: 14.5px; }
+  #detailLine { margin-top: 4px; color: #444; white-space: pre-wrap; }
+  #barWrap { margin-top: 9px; height: 14px; border: 1px solid #b9c4d4; background: #eef2f7; border-radius: 4px; overflow: hidden; }
+  #barFill { height: 100%; width: 0%; background: linear-gradient(90deg, #16a34a, #22c55e); transition: width .15s; }
+  #progressLine { margin-top: 5px; font-family: Consolas, monospace; font-size: 12px; color: var(--muted); }
+  #resultLine { margin-top: 8px; white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; }
+  .st-idle { color: #555; } .st-running { color: #a60; } .st-paused { color: #1d4ed8; } .st-done { color: #070; } .st-error { color: var(--err); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>img_translator_v2 — приёмник</h1>
+
+  <div class="box">
+    <h2>Настройки приёма</h2>
+    <div class="fields">
+      <div class="field wide">
+        <label for="titleInput">Окно-цель (часть заголовка)</label>
+        <input type="text" id="titleInput" value="img_translator_v2" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="scanFps">Частота сканирований экрана, раз/с</label>
+        <input type="number" id="scanFps" value="5" min="0.5" max="60" step="0.5">
+      </div>
+      <div class="field">
+        <label for="timeoutMs">Таймаут действия, мс</label>
+        <input type="number" id="timeoutMs" value="2000" min="100" max="60000" step="100">
+      </div>
+    </div>
+    <div class="fields three" style="margin-top:9px;">
+      <div class="field">
+        <label for="clickGap">Пауза внутри клика, мс</label>
+        <input type="number" id="clickGap" value="5" min="0" max="1000" step="5">
+      </div>
+      <div class="field">
+        <label for="postDelay">Пауза после клика до проверки, мс</label>
+        <input type="number" id="postDelay" value="0" min="0" max="5000" step="10">
+      </div>
+      <div class="field">
+        <label for="pollMs">Пауза между проверками кадра, мс</label>
+        <input type="number" id="pollMs" value="0" min="0" max="1000" step="10">
+      </div>
+    </div>
+    <div class="fields" style="margin-top:9px;">
+      <div class="field wide">
+        <label for="destInput">Папка приёма</label>
+        <div class="dest-row">
+          <input type="text" id="destInput" spellcheck="false">
+          <button id="browseBtn" type="button" title="Выбрать папку">Выбрать…</button>
+        </div>
+      </div>
+    </div>
+    <div class="msg" style="margin-top:7px;">Задержки приёма: <b>0</b> — так быстро, как получается. На медленном удалённом рабочем столе увеличьте их.</div>
+    <div class="actions">
+      <button id="saveBtn" type="button">Сохранить настройки</button>
+      <span class="msg" id="settingsMsg"></span>
+      <div style="flex:1"></div>
+      <button id="startBtn" type="button" class="primary">Принять передачу</button>
+      <button id="resumeBtn" type="button" disabled title="Продолжить после паузы">Продолжить</button>
+      <button id="stopBtn" type="button" disabled>Остановить</button>
+    </div>
+    <div class="msg" style="margin-top:7px;">Во время приёма клавиша <b>Esc</b> ставит приём на паузу — мышь и экран свободны.</div>
+    <div id="errorLine" style="margin-top:7px;color:var(--err);"></div>
+  </div>
+
+  <div class="box">
+    <div id="statusLine" class="st-idle">Готов к приёму</div>
+    <div id="detailLine"></div>
+    <div id="barWrap"><div id="barFill"></div></div>
+    <div id="progressLine"></div>
+    <div id="resultLine"></div>
+  </div>
+</div>
+
+<script src="/shared/picker.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var titleInput = document.getElementById("titleInput");
+  var scanFps = document.getElementById("scanFps");
+  var timeoutMs = document.getElementById("timeoutMs");
+  var clickGap = document.getElementById("clickGap");
+  var postDelay = document.getElementById("postDelay");
+  var pollMs = document.getElementById("pollMs");
+  var destInput = document.getElementById("destInput");
+  var startBtn = document.getElementById("startBtn");
+  var stopBtn = document.getElementById("stopBtn");
+  var resumeBtn = document.getElementById("resumeBtn");
+  var browseBtn = document.getElementById("browseBtn");
+  var saveBtn = document.getElementById("saveBtn");
+  var settingsMsg = document.getElementById("settingsMsg");
+  var errorLine = document.getElementById("errorLine");
+  var statusLine = document.getElementById("statusLine");
+  var detailLine = document.getElementById("detailLine");
+  var barFill = document.getElementById("barFill");
+  var progressLine = document.getElementById("progressLine");
+  var resultLine = document.getElementById("resultLine");
+
+  var PHASE_LABEL = {
+    idle: "Готов к приёму",
+    no_window: "Окно-цель не найдено",
+    waiting: "Окно видно, передачи нет",
+    receiving: "Идёт приём",
+    paused: "Пауза",
+    done: "Готово",
+    error: "Ошибка"
+  };
+
+  function setSettingsMsg(text, cls) {
+    settingsMsg.textContent = text || "";
+    settingsMsg.className = "msg" + (cls ? " " + cls : "");
+  }
+
+  function loadConfig() {
+    fetch("/api/settings").then(function (r) { return r.json(); }).then(function (s) {
+      var rx = (s && s.receiver) || {};
+      if (rx.target_window_title) titleInput.value = rx.target_window_title;
+      if (rx.scan_fps !== undefined) scanFps.value = rx.scan_fps;
+      if (rx.action_timeout_ms !== undefined) timeoutMs.value = rx.action_timeout_ms;
+      if (rx.click_gap_ms !== undefined) clickGap.value = rx.click_gap_ms;
+      if (rx.post_action_delay_ms !== undefined) postDelay.value = rx.post_action_delay_ms;
+      if (rx.poll_interval_ms !== undefined) pollMs.value = rx.poll_interval_ms;
+    }).catch(function () { /* ignore */ });
+    fetch("/api/config").then(function (r) { return r.json(); }).then(function (cfg) {
+      if (cfg.destination) destInput.value = cfg.destination;
+    }).catch(function () { /* ignore */ });
+  }
+  loadConfig();
+
+  function applyState(s) {
+    if (!s) return;
+    var phase = s.phase || (s.status === "idle" ? "idle" : s.status);
+    var label = PHASE_LABEL[phase] || s.status || "";
+    statusLine.className = "st-" + (s.paused ? "paused" : s.status === "running" ? "running" : s.status);
+    statusLine.textContent = ((phase === "receiving" || phase === "paused") && s.total)
+      ? label + ": кадров " + s.received + " / " + s.total
+      : label;
+    var parts = [];
+    if (s.message) parts.push(s.message);
+    if (s.window) parts.push("окно: " + s.window);
+    detailLine.textContent = parts.join(" · ");
+
+    var pct = 0;
+    if (s.total > 0) {
+      pct = Math.min(100, Math.round(100 * (s.received || 0) / s.total));
+    } else if (s.status === "done") {
+      pct = 100;
+    }
+    barFill.style.width = pct + "%";
+    if (s.total > 0) {
+      progressLine.textContent = "кадров: " + s.received + " / " + s.total +
+        " · принято: " + (s.received_bytes || 0) + " Б";
+    } else {
+      progressLine.textContent = "";
+    }
+
+    if (s.status === "done" && s.result_dir) {
+      var lines = ["Результат: " + s.result_dir];
+      (s.files || []).slice(0, 20).forEach(function (f) { lines.push("  " + f); });
+      if ((s.files || []).length > 20) lines.push("  … ещё " + (s.files.length - 20));
+      resultLine.textContent = lines.join("\n");
+    } else if (s.status === "error" || s.result_dir === "") {
+      resultLine.textContent = "";
+    }
+
+    var running = s.status === "running";
+    startBtn.disabled = running;
+    resumeBtn.disabled = !(running && s.paused);
+    stopBtn.disabled = !running;
+  }
+
+  async function pollState() {
+    try {
+      var r = await fetch("/api/state");
+      if (r.ok) applyState(await r.json());
+    } catch (err) { /* ignore */ }
+  }
+  setInterval(pollState, 250);
+  pollState();
+
+  function tempoValues() {
+    return {
+      click_gap_ms: parseInt(clickGap.value, 10),
+      post_action_delay_ms: parseInt(postDelay.value, 10),
+      poll_interval_ms: parseInt(pollMs.value, 10)
+    };
+  }
+
+  function receiverValues() {
+    return {
+      target_window_title: titleInput.value.trim(),
+      scan_fps: parseFloat(scanFps.value),
+      action_timeout_ms: parseInt(timeoutMs.value, 10),
+      out_dir: destInput.value.trim(),
+      ...tempoValues()
+    };
+  }
+
+  saveBtn.addEventListener("click", async function () {
+    errorLine.textContent = "";
+    setSettingsMsg("Сохранение…", "");
+    try {
+      var r = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receiver: receiverValues() })
+      });
+      var j = await r.json();
+      if (!r.ok) {
+        setSettingsMsg("Ошибка: " + (j.detail || ("HTTP " + r.status)), "err");
+        return;
+      }
+      setSettingsMsg("Настройки сохранены", "ok");
+    } catch (err) {
+      setSettingsMsg("Ошибка запроса: " + err, "err");
+    }
+  });
+
+  startBtn.addEventListener("click", async function () {
+    errorLine.textContent = "";
+    var payload = {
+      window_title: titleInput.value.trim(),
+      scan_fps: scanFps.value,
+      action_timeout_ms: timeoutMs.value,
+      destination: destInput.value.trim(),
+      ...tempoValues()
+    };
+    try {
+      var r = await fetch("/api/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      var j = await r.json();
+      if (!j.ok) {
+        errorLine.textContent = "Ошибка: " + (j.message || ("HTTP " + r.status));
+        if (j.state) applyState(j.state);
+      } else {
+        applyState(j.state);
+      }
+    } catch (err) {
+      errorLine.textContent = "Ошибка запроса: " + err;
+    }
+  });
+
+  stopBtn.addEventListener("click", async function () {
+    try {
+      var r = await fetch("/api/stop", { method: "POST" });
+      if (r.ok) applyState(await r.json());
+    } catch (err) {
+      errorLine.textContent = "Ошибка запроса: " + err;
+    }
+  });
+
+  resumeBtn.addEventListener("click", async function () {
+    try {
+      var r = await fetch("/api/resume", { method: "POST" });
+      if (r.ok) applyState(await r.json());
+    } catch (err) {
+      errorLine.textContent = "Ошибка запроса: " + err;
+    }
+  });
+
+  browseBtn.addEventListener("click", function () {
+    if (!window.FsPicker) return;
+    errorLine.textContent = "";
+    window.FsPicker.open({
+      mode: "folder",
+      initialPath: destInput.value.trim(),
+      remember: false,
+      onSelect: function (paths) {
+        if (paths && paths[0]) destInput.value = paths[0];
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

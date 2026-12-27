@@ -2,5 +2,8 @@
 01-keyboard-transfer/received/
 01-keyboard-transfer/.env
 01-keyboard-transfer/.venv/
+img_translator_v2/received/
+img_translator_v2/.env
+img_translator_v2/.venv/
 __pycache__/
 *.pyc

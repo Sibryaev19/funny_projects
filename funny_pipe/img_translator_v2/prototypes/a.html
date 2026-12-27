@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вариант A — Проводник · таблица</title>
+<style>
+  :root {
+    --bg: #eef2f7;
+    --panel: #ffffff;
+    --line: #dbe2ec;
+    --line-soft: #edf1f6;
+    --text: #1b2430;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-soft: #eff5ff;
+    --hover: #f5f8fc;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 18px; background: radial-gradient(circle at top left, #f8fbff 0, var(--bg) 55%);
+    color: var(--text); font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+    display: flex; justify-content: center;
+  }
+  .window {
+    width: min(1180px, 100%); height: calc(100vh - 36px); background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: 0 18px 50px rgba(30, 50, 80, .14); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .titlebar {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .titlebar h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .1px; }
+  .titlebar .sub { color: var(--muted); font-size: 12px; margin-left: 4px; }
+  .grow { flex: 1; min-width: 0; }
+  .search-box { position: relative; width: min(340px, 38vw); }
+  .search-box input {
+    width: 100%; height: 34px; padding: 0 34px 0 32px; border: 1px solid var(--line);
+    border-radius: 8px; outline: none; font: inherit; color: var(--text); background: #fbfdff;
+  }
+  .search-box input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); background: #fff; }
+  .search-box .mag { position: absolute; left: 10px; top: 8px; color: var(--muted); }
+  .search-box .clear {
+    position: absolute; right: 6px; top: 5px; border: 0; background: transparent; color: var(--muted);
+    cursor: pointer; font-size: 16px; width: 24px; height: 24px; border-radius: 6px; display: none;
+  }
+  .search-box .clear:hover { background: #eef2f7; color: var(--text); }
+  .search-opts { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .search-opts input { accent-color: var(--accent); }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--line-soft);
+    background: #fafcff;
+  }
+  .btn {
+    height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+    color: var(--text); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background .12s, border-color .12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--hover); border-color: #c8d3e2; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #1d4fd8; border-color: #1d4fd8; }
+  .btn.ghost { border-color: transparent; background: transparent; }
+  .btn.ghost:hover:not(:disabled) { background: var(--hover); }
+  .icon-btn { width: 32px; padding: 0; justify-content: center; }
+
+  .crumbs {
+    display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; height: 34px;
+    padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden;
+  }
+  .crumbs button {
+    border: 0; background: transparent; padding: 3px 6px; border-radius: 6px; cursor: pointer;
+    color: var(--text); font: inherit; white-space: nowrap;
+  }
+  .crumbs button:hover { background: var(--accent-soft); color: var(--accent); }
+  .crumbs .sep { color: #a0aec0; user-select: none; }
+  .crumbs .current { font-weight: 600; }
+  .addr-input {
+    flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--accent);
+    border-radius: 8px; outline: none; font: inherit;
+  }
+  .drives { display: flex; gap: 4px; }
+  .drives button {
+    height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: #fff;
+    cursor: pointer; font: inherit; color: var(--text);
+  }
+  .drives button:hover { background: var(--accent-soft); border-color: #bfd3fb; color: var(--accent); }
+
+  .table-wrap { flex: 1; overflow: auto; position: relative; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  thead th {
+    position: sticky; top: 0; z-index: 2; background: #f7f9fc; border-bottom: 1px solid var(--line);
+    text-align: left; font-weight: 600; color: #526174; font-size: 12px; padding: 0;
+    user-select: none;
+  }
+  thead th .th-btn {
+    display: flex; align-items: center; gap: 5px; width: 100%; padding: 9px 10px;
+    border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; text-align: left;
+  }
+  thead th .th-btn:hover { color: var(--accent); }
+  thead th .arrow { font-size: 10px; opacity: .7; }
+  col.c-check { width: 42px; }
+  col.c-name { width: auto; }
+  col.c-size { width: 110px; }
+  col.c-date { width: 150px; }
+  col.c-type { width: 190px; }
+  tbody tr { border-bottom: 1px solid var(--line-soft); cursor: default; outline: none; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr.selected { background: var(--accent-soft); }
+  tbody tr.selected:hover { background: #e7f0ff; }
+  tbody td { padding: 7px 10px; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  tbody td.check { text-align: center; padding: 7px 0; }
+  tbody input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+  .name-cell { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .name-cell svg { flex: 0 0 auto; }
+  .name-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name-sub { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .dim { color: var(--muted); }
+
+  .empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--muted); gap: 6px; padding: 30px; text-align: center;
+  }
+  .empty .big { font-size: 30px; opacity: .5; }
+  .spinner {
+    width: 26px; height: 26px; border: 3px solid #dbe2ec; border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .footer {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line);
+    background: #fafcff;
+  }
+  .sel-info { color: var(--muted); font-size: 12px; }
+  .sel-info b { color: var(--text); }
+  .banner {
+    display: none; align-items: center; gap: 8px; padding: 6px 14px; background: #fffbeb;
+    border-bottom: 1px solid #fde68a; color: #8a5b00; font-size: 12px;
+  }
+  .banner.show { display: flex; }
+  .error-bar {
+    display: none; padding: 8px 14px; background: #fef2f2; color: #b42318; border-bottom: 1px solid #fecaca; font-size: 12px;
+  }
+  .error-bar.show { display: block; }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(20, 32, 50, .35); display: none;
+    align-items: center; justify-content: center; z-index: 20; padding: 20px;
+  }
+  .overlay.show { display: flex; }
+  .dialog {
+    width: min(640px, 100%); max-height: 80vh; background: #fff; border-radius: 12px;
+    box-shadow: 0 24px 70px rgba(15, 30, 60, .3); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .dialog h2 { margin: 0; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line-soft); }
+  .dialog .body { padding: 12px 16px; overflow: auto; }
+  .dialog .path-item {
+    font-family: Consolas, monospace; font-size: 12px; padding: 5px 8px; border-radius: 6px;
+    background: #f5f8fc; margin-bottom: 5px; word-break: break-all;
+  }
+  .dialog .actions { padding: 12px 16px; border-top: 1px solid var(--line-soft); display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <h1>Выбор файлов и папок</h1>
+    <span class="sub">вариант A · классический проводник</span>
+    <div class="grow"></div>
+    <label class="search-opts" title="Искать в подпапках текущей папки">
+      <input type="checkbox" id="recursive"> в подпапках
+    </label>
+    <div class="search-box">
+      <span class="mag">⌕</span>
+      <input id="search" type="text" placeholder="Поиск по имени…" spellcheck="false" autocomplete="off">
+      <button class="clear" id="searchClear" type="button" title="Очистить поиск">×</button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button class="btn icon-btn" id="upBtn" title="Наверх" type="button">↑</button>
+    <div class="crumbs" id="crumbs"></div>
+    <input class="addr-input" id="addrInput" style="display:none" spellcheck="false" autocomplete="off">
+    <button class="btn icon-btn" id="addrBtn" title="Ввести путь вручную" type="button">✎</button>
+    <button class="btn icon-btn" id="refreshBtn" title="Обновить" type="button">⟳</button>
+    <div class="drives" id="drives"></div>
+  </div>
+
+  <div class="banner" id="banner"></div>
+  <div class="error-bar" id="errorBar"></div>
+
+  <div class="table-wrap">
+    <table>
+      <colgroup>
+        <col class="c-check"><col class="c-name"><col class="c-size"><col class="c-date"><col class="c-type">
+      </colgroup>
+      <thead>
+        <tr>
+          <th></th>
+          <th data-key="name"><button class="th-btn" type="button">Имя <span class="arrow"></span></button></th>
+          <th data-key="size"><button class="th-btn" type="button">Размер <span class="arrow"></span></button></th>
+          <th data-key="mtime"><button class="th-btn" type="button">Изменён <span class="arrow"></span></button></th>
+          <th data-key="type"><button class="th-btn" type="button">Тип <span class="arrow"></span></button></th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="empty" id="empty" style="display:none"></div>
+  </div>
+
+  <div class="footer">
+    <span class="sel-info" id="selInfo">Выбрано: <b>0</b></span>
+    <button class="btn ghost" id="clearSel" type="button" disabled>Очистить выбор</button>
+    <div class="grow"></div>
+    <button class="btn" id="addFolder" type="button">Добавить текущую папку</button>
+    <button class="btn primary" id="addSel" type="button" disabled>Добавить выбранные</button>
+  </div>
+</div>
+
+<div class="overlay" id="overlay">
+  <div class="dialog">
+    <h2>Будет добавлено в очередь передачи</h2>
+    <div class="body" id="overlayBody"></div>
+    <div class="actions"><button class="btn primary" id="overlayOk" type="button">Понятно</button></div>
+  </div>
+</div>
+
+<script src="/prototypes/proto_common.js"></script>
+<script>
+(function () {
+  "use strict";
+  const P = window.FSProto;
+  const $ = (id) => document.getElementById(id);
+
+  let curPath = "";
+  let parentPath = null;
+  let roots = [];
+  let entries = [];
+  let selected = new Map();       // path -> {path, name, is_dir, size}
+  let sortKey = "name", sortDir = "asc";
+  let query = "", searchMode = false, recursive = false;
+  let loading = false, error = "";
+  let loadSeq = 0;
+
+  async function load(path, remember) {
+    const seq = ++loadSeq;
+    loading = true; error = "";
+    render();
+    try {
+      const d = await P.list(path, remember !== false);
+      if (seq !== loadSeq) return;
+      curPath = d.path;
+      parentPath = d.parent;
+      roots = d.roots || [];
+      entries = d.entries || [];
+      searchMode = false;
+      query = "";
+      $("search").value = "";
+      $("searchClear").style.display = "none";
+      loading = false;
+      render();
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      error = e.message || String(e);
+      loading = false;
+      render();
+      return;
+    }
+  }
+
+  const runSearch = P.debounce(async function () {
+    const q = $("search").value.trim();
+    $("searchClear").style.display = q ? "block" : "none";
+    if (!q) {
+      searchMode = false; query = "";
+      render();
+      return;
+    }
+    const seq = ++loadSeq;
+    loading = true; error = "";
+    render();
+    try {
+      const d = await P.search(curPath, q, recursive);
+      if (seq !== loadSeq) return;
+      entries = d.entries || [];
+      searchMode = true;
+      query = q;
+      loading = false;
+      render();
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      error = e.message || String(e);
+      loading = false;
+      render();
+    }
+  }, 220);
+
+  function selectedSize() {
+    let total = 0;
+    for (const e of selected.values()) total += (e.is_dir ? 0 : (e.size || 0));
+    return total;
+  }
+
+  function toggleSelected(entry) {
+    if (selected.has(entry.path)) selected.delete(entry.path);
+    else selected.set(entry.path, {
+      path: entry.path, name: entry.name, is_dir: entry.is_dir, size: entry.size || 0,
+    });
+    render();
+  }
+
+  function addCurrentFolder() {
+    const name = P.basename(curPath) || curPath;
+    selected.set(curPath, { path: curPath, name: name, is_dir: true, size: 0 });
+    render();
+  }
+
+  function renderDrives() {
+    const el = $("drives");
+    el.innerHTML = "";
+    for (const r of roots) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = r.name;
+      b.title = r.path;
+      b.onclick = () => load(r.path, true);
+      el.appendChild(b);
+    }
+  }
+
+  function renderCrumbs() {
+    const el = $("crumbs");
+    el.innerHTML = "";
+    const parts = P.crumbs(curPath);
+    parts.forEach((c, i) => {
+      if (i > 0) {
+        const s = document.createElement("span");
+        s.className = "sep"; s.textContent = "›";
+        el.appendChild(s);
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = c.name;
+      if (i === parts.length - 1) b.className = "current";
+      b.title = c.path;
+      b.onclick = () => load(c.path, true);
+      el.appendChild(b);
+    });
+    $("upBtn").disabled = !parentPath;
+  }
+
+  function renderBanner() {
+    const b = $("banner");
+    if (searchMode && query) {
+      b.innerHTML = `Поиск «${P.esc(query)}» ${recursive ? "в подпапках" : "в текущей папке"}: найдено ${entries.length}` +
+        ` <button class="btn ghost" type="button" style="height:24px;margin-left:8px" onclick="document.getElementById('searchClear').click()">сбросить</button>`;
+      b.classList.add("show");
+    } else {
+      b.classList.remove("show");
+    }
+  }
+
+  function render() {
+    $("errorBar").classList.toggle("show", !!error);
+    $("errorBar").textContent = error ? ("Ошибка: " + error) : "";
+    renderDrives();
+    renderCrumbs();
+    renderBanner();
+
+    const sorted = P.sortEntries(entries, sortKey, sortDir);
+    document.querySelectorAll("thead th").forEach((th) => {
+      const arrow = th.querySelector(".arrow");
+      if (!arrow) return;
+      arrow.textContent = th.dataset.key === sortKey ? (sortDir === "asc" ? "▲" : "▼") : "";
+    });
+
+    const tbody = $("tbody");
+    tbody.innerHTML = "";
+    const empty = $("empty");
+
+    if (loading) {
+      tbody.innerHTML = "";
+      empty.style.display = "flex";
+      empty.innerHTML = '<div class="spinner"></div><div>Загрузка…</div>';
+    } else if (error) {
+      tbody.innerHTML = "";
+      empty.style.display = "flex";
+      empty.innerHTML = '<div class="big">⚠</div><div>Не удалось открыть папку</div>';
+    } else if (!sorted.length) {
+      tbody.innerHTML = "";
+      empty.style.display = "flex";
+      empty.innerHTML = searchMode
+        ? '<div class="big">⌕</div><div>Ничего не найдено</div>'
+        : '<div class="big">∅</div><div>Папка пуста</div>';
+    } else {
+      empty.style.display = "none";
+      for (const e of sorted) {
+        const tr = document.createElement("tr");
+        const isSel = selected.has(e.path);
+        if (isSel) tr.className = "selected";
+        tr.dataset.path = e.path;
+        tr.dataset.dir = e.is_dir ? "1" : "0";
+
+        const tdCheck = document.createElement("td");
+        tdCheck.className = "check";
+        const cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = isSel;
+        cb.onclick = (ev) => { ev.stopPropagation(); toggleSelected(e); };
+        tdCheck.appendChild(cb);
+
+        const tdName = document.createElement("td");
+        const wrap = document.createElement("div");
+        wrap.className = "name-cell";
+        wrap.innerHTML = P.iconSvg(P.kindOf(e), 22);
+        const main = document.createElement("span");
+        main.className = "name-main";
+        main.textContent = e.name;
+        wrap.appendChild(main);
+        if (searchMode && e.rel) {
+          const sub = document.createElement("span");
+          sub.className = "name-sub";
+          sub.textContent = "· " + e.rel;
+          wrap.appendChild(sub);
+        }
+        tdName.appendChild(wrap);
+
+        const tdSize = document.createElement("td");
+        tdSize.className = "dim";
+        tdSize.textContent = e.is_dir ? "—" : P.fmtSize(e.size);
+
+        const tdDate = document.createElement("td");
+        tdDate.className = "dim";
+        tdDate.textContent = P.fmtDate(e.mtime);
+
+        const tdType = document.createElement("td");
+        tdType.className = "dim";
+        tdType.textContent = P.typeLabel(e);
+
+        tr.append(tdCheck, tdName, tdSize, tdDate, tdType);
+        tr.addEventListener("click", (ev) => {
+          if (ev.target.closest("input")) return;
+          toggleSelected(e);
+        });
+        tr.addEventListener("dblclick", (ev) => {
+          if (ev.target.closest("input")) return;
+          if (e.is_dir) load(e.path, true);
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    const n = selected.size;
+    $("selInfo").innerHTML = `Выбрано: <b>${n}</b>` + (n ? ` · ${P.fmtSize(selectedSize())}` : "");
+    $("clearSel").disabled = n === 0;
+    $("addSel").disabled = n === 0;
+    $("addSel").textContent = n ? `Добавить выбранные (${n})` : "Добавить выбранные";
+  }
+
+  function showPicked(paths, title) {
+    $("overlayBody").innerHTML =
+      `<div style="margin-bottom:8px;color:#64748b">${P.esc(title)}: ${paths.length}</div>` +
+      paths.map((p) => `<div class="path-item">${P.esc(p)}</div>`).join("");
+    $("overlay").classList.add("show");
+  }
+
+  // --- события ---
+  $("upBtn").onclick = () => { if (parentPath) load(parentPath, true); };
+  $("refreshBtn").onclick = () => load(curPath, false);
+  $("addrBtn").onclick = () => {
+    const inp = $("addrInput");
+    const crumbs = $("crumbs");
+    if (inp.style.display === "none") {
+      inp.value = curPath;
+      inp.style.display = "block";
+      crumbs.style.display = "none";
+      inp.focus(); inp.select();
+    } else {
+      inp.style.display = "none";
+      crumbs.style.display = "flex";
+    }
+  };
+  $("addrInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      const v = ev.target.value.trim();
+      ev.target.style.display = "none";
+      $("crumbs").style.display = "flex";
+      if (v) load(v, true);
+    } else if (ev.key === "Escape") {
+      ev.target.style.display = "none";
+      $("crumbs").style.display = "flex";
+    }
+  });
+  $("search").addEventListener("input", runSearch);
+  $("search").addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") { $("search").value = ""; runSearch(); }
+  });
+  $("searchClear").onclick = () => { $("search").value = ""; runSearch(); };
+  $("recursive").addEventListener("change", (ev) => {
+    recursive = ev.target.checked;
+    if ($("search").value.trim()) runSearch();
+  });
+  document.querySelectorAll("thead th[data-key] .th-btn").forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.parentElement.dataset.key;
+      if (sortKey === key) sortDir = sortDir === "asc" ? "desc" : "asc";
+      else { sortKey = key; sortDir = "asc"; }
+      render();
+    };
+  });
+  $("clearSel").onclick = () => { selected.clear(); render(); };
+  $("addFolder").onclick = () => { addCurrentFolder(); };
+  $("addSel").onclick = () => {
+    const paths = Array.from(selected.keys());
+    showPicked(paths, "Выбранные объекты");
+  };
+  $("overlayOk").onclick = () => $("overlay").classList.remove("show");
+  $("overlay").addEventListener("click", (ev) => {
+    if (ev.target === $("overlay")) $("overlay").classList.remove("show");
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && $("overlay").classList.contains("show")) {
+      $("overlay").classList.remove("show");
+    }
+  });
+
+  load("", false);
+})();
+</script>
+</body>
+</html>
