@@ -51,7 +51,8 @@ async def api_send(
 
     title = (window_title or "").strip() or "FunnyPipe Receiver"
     try:
-        delay = max(0.001, min(0.05, float(delay or 0.002)))
+        # снизу темп не ограничиваем (0 — без пауз): подбирается опытным путём под канал
+        delay = max(0.0, min(0.05, float(delay)))
     except Exception:
         delay = 0.002
 
@@ -59,6 +60,21 @@ async def api_send(
     if not ok:
         return JSONResponse({"ok": False, "message": msg}, status_code=409)
     return {"ok": True, "state": sender.get_state()}
+
+
+@app.post("/api/pause")
+def api_pause():
+    return sender.pause()
+
+
+@app.post("/api/resume")
+def api_resume():
+    return sender.resume()
+
+
+@app.post("/api/stop")
+def api_stop():
+    return sender.stop()
 
 
 @app.post("/api/check")

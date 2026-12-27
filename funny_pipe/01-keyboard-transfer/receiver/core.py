@@ -107,7 +107,7 @@ class ReceiverCore:
                 line = line.strip()
                 if line:
                     self._process_line(line)
-            if len(self._line_buf) > 512:  # потеряли разделитель — сбрасываем хвост
+            if len(self._line_buf) > fr.MAX_LINE_LEN:  # потеряли разделитель — сбрасываем хвост
                 self.dropped_lines += 1
                 self._line_buf = ""
 

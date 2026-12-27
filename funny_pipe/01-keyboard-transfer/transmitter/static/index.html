@@ -21,11 +21,14 @@
   #statusLine { font-weight: 600; font-size: 14px; }
   #detailLine { margin-top: 4px; color: #444; }
   #checkMsg { margin-top: 6px; color: #444; }
+  .hint { margin-top: 6px; color: #555; font-size: 12px; }
   #preview { max-width: 100%; margin-top: 8px; border: 1px solid #888; display: none; }
   .st-idle { color: #555; }
   .st-running { color: #a60; }
+  .st-paused { color: #06c; }
   .st-done { color: #070; }
   .st-error { color: #b00; }
+  .st-stopped { color: #555; }
 </style>
 </head>
 <body>
@@ -53,8 +56,12 @@
     <div class="row" style="margin-top:8px">
       <button id="checkBtn" type="button">Проверить кадр</button>
       <button id="sendBtn" type="button">Передать</button>
+      <button id="resumeBtn" type="button" disabled title="Продолжить после паузы">Продолжить</button>
+      <button id="stopBtn" type="button" disabled>Остановить</button>
     </div>
     <div id="checkMsg"></div>
+    <div class="hint">Во время передачи клавиша <b>Esc</b> ставит её на паузу — клавиатура и мышь свободны.</div>
+    <div class="hint">Темпы меньше 0,001 с — на грани возможностей канала, подбирайте опытным путём.</div>
   </div>
 
   <div class="box">
@@ -78,6 +85,8 @@
   var preview = document.getElementById("preview");
   var sendBtn = document.getElementById("sendBtn");
   var checkBtn = document.getElementById("checkBtn");
+  var resumeBtn = document.getElementById("resumeBtn");
+  var stopBtn = document.getElementById("stopBtn");
 
   // восстановление настроек
   try {
@@ -123,7 +132,7 @@
 
   function applyStatus(s) {
     if (!s) return;
-    statusLine.className = "st-" + (s.status === "running" ? "running" : s.status);
+    statusLine.className = "st-" + s.status;
     statusLine.textContent = (s.status === "running" ? "Идёт передача: " : s.status === "done" ? "Готово: " :
       s.status === "error" ? "Ошибка: " : "") + (s.message || s.status);
     var parts = [];
@@ -137,9 +146,25 @@
       parts.push("экран: " + (100 * (Number(s.screen_progress) || 0)).toFixed(1) + "% (" + s.screen_status + ")");
     }
     if (s.window) parts.push("окно: " + s.window);
+    if (s.note) parts.push(s.note);
+    if (s.delay !== null && s.delay !== undefined && s.delay !== "") {
+      parts.push("темп " + Number(s.delay) + " с");
+    }
     detailLine.textContent = parts.join(" · ");
-    sendBtn.disabled = (s.status === "running");
+    var active = s.status === "running" || s.status === "paused";
+    sendBtn.disabled = active;
+    resumeBtn.disabled = !(active && s.status === "paused");
+    stopBtn.disabled = !active;
   }
+
+  async function postAction(action) {
+    try {
+      var r = await fetch("/api/" + action, { method: "POST" });
+      if (r.ok) applyStatus(await r.json());
+    } catch (err) { /* ignore */ }
+  }
+  resumeBtn.addEventListener("click", function () { postAction("resume"); });
+  stopBtn.addEventListener("click", function () { postAction("stop"); });
 
   async function pollStatus() {
     try {

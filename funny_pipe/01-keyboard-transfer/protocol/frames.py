@@ -1,8 +1,10 @@
-"""Кадры протокола: base64-строки фиксированной длины, CRC32, Enter-разделитель.
+"""Кадры протокола: base64-строки переменной длины, CRC32, Enter-разделитель.
 
-Кадр (135 байт → ровно 180 base64-символов без паддинга):
-  seq(2, big-endian) + kind(1) + len(2, big-endian) + payload(126, добит нулями)
-  + crc32(4, big-endian) над первыми 131 байтом.
+Кадр (сырой): seq(2, big-endian) + kind(1) + len(2, big-endian) + payload
+(добит нулями до кратного 3, максимум 3072 Б) + crc32(4, big-endian) над всем
+предыдущим. Строка — base64 сырого кадра без паддинга (длина сырого кадра
+кратна 3, иначе base64 даст «=», который не набрать): от 12 до 4108 символов.
+Меньше данных — короче строка.
 
 kind: 0 — заголовок (компактный JSON {n, s, h}), 1 — данные zip, 2 — конец.
 Строка набирается символами base64-алфавита и завершается Enter.
@@ -15,9 +17,8 @@ import json
 import struct
 import zlib
 
-FRAME_PAYLOAD = 126
-FRAME_BYTES = 135
-LINE_LEN = 180
+FRAME_PAYLOAD = 3072          # кратно 3 — иначе base64 даст «=», который не набрать
+MAX_LINE_LEN = 4108           # base64(5 + 3072 + 4)
 
 KIND_HEADER = 0
 KIND_DATA = 1
@@ -26,35 +27,34 @@ KIND_END = 2
 _HEADER_FMT = ">HBH"          # seq, kind, len
 _HEADER_LEN = struct.calcsize(_HEADER_FMT)   # 5
 _CRC_LEN = 4
-assert _HEADER_LEN + FRAME_PAYLOAD + _CRC_LEN == FRAME_BYTES
+assert (_HEADER_LEN + FRAME_PAYLOAD + _CRC_LEN) // 3 * 4 == MAX_LINE_LEN
 
 
 def encode_frame(seq: int, kind: int, payload: bytes = b"") -> str:
-    """Кадр -> строка из 180 символов base64-алфавита (без Enter)."""
+    """Кадр -> строка base64-алфавита без «=» и без Enter."""
     if len(payload) > FRAME_PAYLOAD:
         raise ValueError(f"payload {len(payload)} > {FRAME_PAYLOAD}")
-    body = payload + b"\x00" * (FRAME_PAYLOAD - len(payload))
+    body = payload + b"\x00" * (-len(payload) % 3)
     head = struct.pack(_HEADER_FMT, seq & 0xFFFF, kind & 0xFF, len(payload))
     crc = zlib.crc32(head + body) & 0xFFFFFFFF
-    raw = head + body + struct.pack(">I", crc)
-    assert len(raw) == FRAME_BYTES
-    return base64.b64encode(raw).decode("ascii")
+    return base64.b64encode(head + body + struct.pack(">I", crc)).decode("ascii")
 
 
 def decode_line(line: str):
-    """Строка из 180 base64-символов -> (seq, kind, payload) или None."""
-    if len(line) != LINE_LEN:
+    """Строка кадра -> (seq, kind, payload) или None (не кадр / битый)."""
+    if not line or len(line) % 4 or len(line) > MAX_LINE_LEN:
         return None
     try:
         raw = base64.b64decode(line, validate=True)
     except Exception:
         return None
-    if len(raw) != FRAME_BYTES:
+    body_len = len(raw) - _HEADER_LEN - _CRC_LEN
+    if body_len < 0 or body_len % 3 or body_len > FRAME_PAYLOAD:
         return None
-    if zlib.crc32(raw[:FRAME_BYTES - _CRC_LEN]) & 0xFFFFFFFF != struct.unpack(">I", raw[FRAME_BYTES - _CRC_LEN:])[0]:
+    if zlib.crc32(raw[:-_CRC_LEN]) & 0xFFFFFFFF != struct.unpack(">I", raw[-_CRC_LEN:])[0]:
         return None
     seq, kind, length = struct.unpack(_HEADER_FMT, raw[:_HEADER_LEN])
-    if length > FRAME_PAYLOAD or kind not in (KIND_HEADER, KIND_DATA, KIND_END):
+    if length > body_len or kind not in (KIND_HEADER, KIND_DATA, KIND_END):
         return None
     return seq, kind, raw[_HEADER_LEN:_HEADER_LEN + length]
 

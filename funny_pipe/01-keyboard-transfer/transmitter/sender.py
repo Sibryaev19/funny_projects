@@ -1,10 +1,15 @@
 """Цикл передачи: упаковка → окно-цель → клик по якорю → кадры с ACK по прогрессу.
 
 ACK — доля заливки прогресс-бара на экране приёмника (обратного канала нет).
-Отправка идёт пачками кадров (stop-and-wait по пачке): после пачки ждём, пока
-прогресс-бар покажет её байты; при таймауте пачка переотправляется (приёмник
-отбрасывает дубли по seq). После заголовка читаем прогресс с экрана — это
-позиция докачки после прерванной передачи.
+Отправка идёт по кадрам (stop-and-wait): после кадра ждём, пока прогресс-бар
+покажет его байты; при таймауте кадр переотправляется (приёмник отбрасывает
+дубли по seq). После заголовка читаем прогресс с экрана — это позиция докачки
+после прерванной передачи.
+
+Esc (физическая клавиша, глобально) ставит передачу на паузу: пока пауза —
+ни символа, ни клика, ни снимка, таймауты стоят. «Продолжить» возвращает
+окно-цель вперёд (повторный клик по якорю) и доносит кадр с того же символа;
+«Остановить» прерывает передачу.
 """
 
 import hashlib
@@ -15,14 +20,32 @@ import time
 from protocol import archive, frames as fr
 from . import vision, window
 
+STATUS_RUNNING = "running"
+STATUS_PAUSED = "paused"
+STATUS_DONE = "done"
+STATUS_ERROR = "error"
+STATUS_STOPPED = "stopped"
+
+PAUSE_MESSAGE = "Пауза (Esc). «Продолжить» — с того же места, «Остановить» — прервать"
+COVERED_MESSAGE = "Пауза: окно-цель перекрыто другим окном — откройте его поверх и нажмите «Продолжить»"
+
+_AFTER_CLICK_S = 0.35     # клик по якорю должен дойти до удалённой страницы до первого символа
+END_TIMEOUT_S = 4.0       # сколько ждать «готово» после кадра «конец», прежде чем повторить его
+END_RETRIES = 3
+
 
 class SendError(Exception):
     pass
 
 
+class _Stopped(Exception):
+    """Передача прервана кнопкой «Остановить»."""
+    pass
+
+
 def _idle_state():
     return {
-        "status": "idle", "stage": "", "message": "Готов",
+        "status": "idle", "stage": "", "message": "Готов", "note": "", "delay": None,
         "sent_frames": 0, "total_frames": 0,
         "sent_bytes": 0, "total_bytes": 0,
         "screen_progress": 0.0, "screen_status": None, "window": "",
@@ -31,8 +54,14 @@ def _idle_state():
 
 class Sender:
     def __init__(self):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self._thread = None
+        self._pause = threading.Event()
+        self._stop = threading.Event()
+        self._paused_since = 0.0
+        self._pause_total = 0.0      # сколько секунд передача простояла на паузах
+        self._need_click = False     # после паузы — снова кликнуть по якорю
+        self._anchor = None          # (hwnd, x, y)
         self.state = _idle_state()
 
     def get_state(self):
@@ -52,35 +81,137 @@ class Sender:
             if self.is_busy():
                 return False, "Идёт другая передача"
             self.state = _idle_state()
-            self.state.update({"status": "running", "message": "Подготовка…", "window": window_title})
+            self.state.update({
+                "status": STATUS_RUNNING, "message": "Подготовка…",
+                "window": window_title, "delay": float(delay),   # темп — в состоянии: видно, какой применён
+            })
+            self._pause = threading.Event()
+            self._stop = threading.Event()
+            self._pause_total = 0.0
+            self._need_click = False
+            self._anchor = None
             self._thread = threading.Thread(
                 target=self._run, args=(list(files), window_title, float(delay)), daemon=True
             )
             self._thread.start()
+            threading.Thread(target=self._esc_watch, args=(self._thread,), daemon=True).start()
         return True, "ok"
+
+    # ---------- пауза / продолжение / остановка ----------
+
+    def pause(self):
+        """Пауза (по Esc или из API): передача замрёт на ближайших воротах."""
+        self._begin_pause(PAUSE_MESSAGE)
+        return self.get_state()
+
+    def resume(self):
+        with self.lock:
+            if self.state.get("status") != STATUS_PAUSED:
+                return dict(self.state)
+            self._pause_total += time.monotonic() - self._paused_since
+            self._pause.clear()
+            self._need_click = self._anchor is not None
+            self.state.update({"status": STATUS_RUNNING, "message": "Продолжение…"})
+            return dict(self.state)
+
+    def stop(self):
+        with self.lock:
+            if self.is_busy():
+                self._stop.set()
+                self._pause.clear()
+                self.state.update({"message": "Остановка…"})
+            return dict(self.state)
+
+    def _begin_pause(self, message):
+        with self.lock:
+            if self.state.get("status") != STATUS_RUNNING:
+                return
+            self._paused_since = time.monotonic()
+            self._pause.set()
+            self.state.update({"status": STATUS_PAUSED, "message": message})
+
+    def _esc_watch(self, thread):
+        """Esc — физическая клавиша ноутбука, глобально; реагируем на фронт нажатия."""
+        was_down = False
+        while thread.is_alive():
+            down = window.escape_down()
+            if down and not was_down and self._thread is thread:
+                self.pause()
+            was_down = down
+            time.sleep(0.02)
+
+    def _clock(self):
+        """Монотонные секунды без времени пауз — от них считаются таймауты."""
+        return time.monotonic() - self._pause_total
+
+    def _gate(self):
+        """Ворота паузы/останова: перед каждым символом, кликом и снимком."""
+        while True:
+            if self._stop.is_set():
+                raise _Stopped()
+            if not self._pause.is_set():
+                if not self._need_click:
+                    return
+                self._need_click = False
+                self._refocus()
+                continue  # после клика Esc/стоп могли прийти снова — перепроверяем
+            time.sleep(0.02)
+
+    def _refocus(self):
+        """После паузы: окно-цель вперёд и клик по якорю — фокус страницы приёмника."""
+        if not self._show_anchor(wait=3.0):
+            self._need_click = True   # не вышло — стоим на паузе, пользователь откроет окно сам
+            self._begin_pause(COVERED_MESSAGE)
+            return
+        self._click_anchor()
+
+    def _show_anchor(self, wait):
+        """Окно-цель вперёд, пока точка якоря не окажется на нём."""
+        hwnd, x, y = self._anchor
+        if window.is_point_on_window(hwnd, x, y):
+            return True
+        window.activate_window(hwnd)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline and not self._stop.is_set():
+            if window.is_point_on_window(hwnd, x, y):
+                return True
+            time.sleep(0.1)
+        return window.is_point_on_window(hwnd, x, y)
+
+    def _click_anchor(self):
+        window.click_at(self._anchor[1], self._anchor[2])
+        time.sleep(_AFTER_CLICK_S)
 
     def _run(self, files, window_title, delay):
         try:
             self._do_transfer(files, window_title, delay)
+        except _Stopped:
+            self._set(
+                status=STATUS_STOPPED, stage="stopped",
+                message=f"Остановлено: {self.state.get('sent_bytes', 0)} из {self.state.get('total_bytes', 0)} Б",
+            )
         except SendError as e:
-            self._set(status="error", stage="error", message=str(e))
+            self._set(status=STATUS_ERROR, stage=STATUS_ERROR, message=str(e))
         except Exception as e:
-            self._set(status="error", stage="error", message=f"Ошибка: {e}")
+            self._set(status=STATUS_ERROR, stage=STATUS_ERROR, message=f"Ошибка: {e}")
 
     # ---------- чтение экрана ----------
 
-    @staticmethod
-    def _read(hwnd, rect):
-        img = window.capture_client(hwnd, rect)
+    def _capture(self, hwnd, rect):
+        self._gate()
+        return window.capture_client(hwnd, rect)
+
+    def _read(self, hwnd, rect):
+        img = self._capture(hwnd, rect)
         if img is None:
             return None, None
         info = vision.analyze(img)
         return info.get("screen_status"), info.get("progress")
 
     def _wait_progress(self, hwnd, rect, total, threshold_bytes, timeout):
-        deadline = time.time() + timeout
+        deadline = self._clock() + timeout
         st = None
-        while time.time() < deadline:
+        while True:
             st, prog = self._read(hwnd, rect)
             if prog is not None:
                 self._set(screen_progress=round(prog, 4), screen_status=st)
@@ -88,13 +219,51 @@ class Sender:
                 return False, st
             if prog is not None and prog * total >= threshold_bytes - 0.5:
                 return True, st
+            if self._clock() >= deadline:
+                return False, st
             time.sleep(0.12)
-        return False, st
+
+    def _wait_status(self, hwnd, rect, want, timeout):
+        """Ждёт один из статусов чипа; возвращает последний увиденный статус."""
+        deadline = self._clock() + timeout
+        st = None
+        while True:
+            st, prog = self._read(hwnd, rect)
+            if prog is not None:
+                self._set(screen_progress=round(prog, 4), screen_status=st)
+            if st in want or self._clock() >= deadline:
+                return st
+            time.sleep(0.12)
+
+    def _wait_receiving(self, hwnd, rect, timeout=4.0):
+        """Ждёт статус «приём»; ненулевой бар подтверждается вторым таким же чтением:
+        приёмник мог ещё не обработать заголовок, а на экране — полоса прошлой передачи."""
+        deadline = self._clock() + timeout
+        st = prog = prev = None
+        err_seen = 0
+        while True:
+            st, prog = self._read(hwnd, rect)
+            if prog is not None:
+                self._set(screen_progress=round(prog, 4), screen_status=st)
+            if st == "error":
+                err_seen += 1
+                if err_seen >= 3:
+                    break
+            else:
+                err_seen = 0
+            if st == "receiving" and (not prog or (prev is not None and abs(prog - prev) < 1.0 / 240)):
+                return st, prog
+            prev = prog if st == "receiving" else None
+            if self._clock() >= deadline:
+                break
+            time.sleep(0.12)
+        return st, prog
 
     # ---------- основной сценарий ----------
 
     def _do_transfer(self, files, window_title, delay):
         self._set(message="Упаковка zip…")
+        self._gate()
         zip_bytes = archive.build_zip(files)
         sha = hashlib.sha256(zip_bytes).hexdigest()
         frames_list = fr.build_frames(zip_bytes, sha)
@@ -111,7 +280,7 @@ class Sender:
         rect = window.client_rect_screen(hwnd)
 
         # якорь фокуса на кадре окна
-        img = window.capture_client(hwnd, rect)
+        img = self._capture(hwnd, rect)
         if img is None:
             raise SendError("Не удалось получить кадр окна-цели")
         info = vision.analyze(img)
@@ -122,93 +291,70 @@ class Sender:
         ay = (anchor[1] + anchor[3]) // 2
         sx = rect[0] + int(round(ax * rect[2] / img.width))
         sy = rect[1] + int(round(ay * rect[3] / img.height))
+        self._anchor = (hwnd, sx, sy)
 
         # один клик: активирует окно и фокусирует поле/страницу на удалённой стороне
-        if not window.is_point_on_window(hwnd, sx, sy):
-            window.activate_window(hwnd)
-            time.sleep(0.25)
-            if not window.is_point_on_window(hwnd, sx, sy):
-                raise SendError("Окно-цель перекрыто другим окном — откройте его поверх и повторите")
-        window.click_at(sx, sy)
-        time.sleep(0.35)
+        if not self._show_anchor(wait=0.25):
+            raise SendError("Окно-цель перекрыто другим окном — откройте его поверх и повторите")
+        self._click_anchor()
 
         # заголовок
         self._set(message="Отправка заголовка…")
         seq0, kind0, payload0 = frames_list[0]
-        window.type_line(fr.encode_frame(seq0, kind0, payload0), delay)
+        window.type_line(fr.encode_frame(seq0, kind0, payload0), delay, self._gate)
         time.sleep(0.2)
-
-        deadline = time.time() + 4.0
-        st = prog = None
-        err_seen = 0
-        while time.time() < deadline:
-            st, prog = self._read(hwnd, rect)
-            if st == "receiving":
-                break
+        st, prog = self._wait_receiving(hwnd, rect)
+        if st != "receiving":
             if st == "error":
-                err_seen += 1
-                if err_seen >= 3:
-                    break
-            else:
-                err_seen = 0
-            time.sleep(0.12)
-        if st == "receiving":
-            self._set(screen_status=st, screen_progress=round(prog or 0.0, 4))
-        elif st == "error":
-            raise SendError("Приёмник сообщил об ошибке")
-        else:
+                raise SendError("Приёмник сообщил об ошибке")
             raise SendError("Приёмник не ответил на заголовок (нет статуса «приём»)")
+        self._set(screen_status=st, screen_progress=round(prog or 0.0, 4))
 
-        # докачка: оценка уже принятых байт по прогресс-бару (с запасом вниз)
+        # докачка: оценка уже принятых байт по прогресс-бару (с запасом вниз).
+        # Считаем от байтов, а не от целых кадров: бар квантован пикселями, и при
+        # кадре в 3 КБ округление на полпикселя легко сдвигает число кадров на единицу.
         collected = int(round((prog or 0.0) * total))
         px_bytes = max(1.0, total / 240.0)
-        margin_frames = int(math.ceil(2.5 * px_bytes / fr.FRAME_PAYLOAD)) + 1
-        est_frames = collected // fr.FRAME_PAYLOAD
-        start_frame = max(0, min(num_data, est_frames - margin_frames))
+        start_frame = max(0, int((collected - 2.5 * px_bytes) // fr.FRAME_PAYLOAD) - 1)
+        start_frame = min(start_frame, num_data)
+        note = ""
         if collected > 0 and start_frame < num_data:
-            self._set(message=f"Докачка: уже ~{collected} Б, старт с кадра {start_frame + 1}")
-
-        # пачка кадров: не меньше ~6 px полосы прогресса на пачку
-        frames_per_chunk = max(1, int(math.ceil(total / 5040.0)))
-        frames_per_chunk = min(frames_per_chunk, max(1, num_data))
+            note = f"Докачка: уже ~{collected} Б, старт с кадра {start_frame + 1}"
+        self._set(note=note)
         tol = max(1, int(math.ceil(total / 240.0 * 1.25)))
 
+        # кадр за кадром: после каждого — подтверждение по бару, при таймауте — повтор
         i = start_frame
         while i < num_data:
-            end = min(i + frames_per_chunk, num_data)
-            chunk_end_bytes = min(end * fr.FRAME_PAYLOAD, total)
             retries = 0
+            frame_end_bytes = min((i + 1) * fr.FRAME_PAYLOAD, total)
             while True:
-                for j in range(i, end):
-                    seq, kind, payload = frames_list[j + 1]
-                    window.type_line(fr.encode_frame(seq, kind, payload), delay)
-                    self._set(
-                        sent_frames=j + 1,
-                        sent_bytes=min((j + 1) * fr.FRAME_PAYLOAD, total),
-                        message=f"Отправка: кадр {j + 1}/{len(frames_list)}",
-                    )
-                ok, st = self._wait_progress(hwnd, rect, total, chunk_end_bytes - tol, timeout=6.0)
+                self._set(message=f"Отправка: кадр {i + 1}/{len(frames_list)}")
+                seq, kind, payload = frames_list[i + 1]
+                window.type_line(fr.encode_frame(seq, kind, payload), delay, self._gate)
+                self._set(sent_frames=i + 1, sent_bytes=frame_end_bytes)
+                ok, st = self._wait_progress(hwnd, rect, total, frame_end_bytes - tol, timeout=6.0)
                 if ok:
                     break
                 if st == "error":
                     raise SendError("Приёмник сообщил об ошибке")
                 retries += 1
                 if retries >= 3:
-                    raise SendError(f"Кадры {i + 1}–{end} не подтверждены: прогресс не растёт")
-                self._set(message=f"Повтор кадров {i + 1}–{end}…")
-            i = end
+                    raise SendError(f"Кадр {i + 1} не подтверждён: прогресс не растёт")
+                self._set(message=f"Повтор кадра {i + 1}…")
+            i += 1
 
-        # конец передачи → проверка sha256 и распаковка на приёмнике
+        # конец передачи → проверка sha256 и распаковка на приёмнике. Кадр «конец» короткий
+        # (12 символов): если данные приняты, а он потерялся — повторяем, а не сдаёмся
         self._set(message="Завершение…")
         seq_end, kind_end, payload_end = frames_list[-1]
-        window.type_line(fr.encode_frame(seq_end, kind_end, payload_end), delay)
-        deadline = time.time() + 8.0
-        st = None
-        while time.time() < deadline:
-            st, prog = self._read(hwnd, rect)
+        line_end = fr.encode_frame(seq_end, kind_end, payload_end)
+        for attempt in range(END_RETRIES + 1):
+            window.type_line(line_end, delay, self._gate)
+            st = self._wait_status(hwnd, rect, ("done", "error"), timeout=END_TIMEOUT_S)
             if st == "done":
                 self._set(
-                    status="done", stage="done",
+                    status=STATUS_DONE, stage="done",
                     sent_frames=len(frames_list), sent_bytes=total,
                     screen_progress=1.0, screen_status=st,
                     message=f"Готово: {len(files)} файл(ов), {total} Б",
@@ -216,5 +362,6 @@ class Sender:
                 return
             if st == "error":
                 raise SendError("Приёмник сообщил об ошибке проверки/распаковки")
-            time.sleep(0.12)
+            if attempt < END_RETRIES:
+                self._set(message=f"Повтор кадра «конец» ({attempt + 1}/{END_RETRIES})…")
         raise SendError("Приёмник не подтвердил завершение (таймаут)")

@@ -70,9 +70,14 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+VK_ESCAPE = 0x1B
+_SCAN_LALT = 0x38
 
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
 user32.SendInput.restype = wintypes.UINT
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetDC.argtypes = [wintypes.HWND]
 user32.GetDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -231,11 +236,24 @@ def is_point_on_window(hwnd, x, y):
 
 
 def activate_window(hwnd):
-    """Запасная активация окна (обычно не нужна: клик сам активирует)."""
+    """Выводит окно вперёд (запасной путь: обычно клик сам активирует)."""
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     user32.SetForegroundWindow(hwnd)
-    time.sleep(0.2)
+    time.sleep(0.1)
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    # Windows разрешает вывод окна процессу, подавшему последнюю клавишу: короткое нажатие Alt
+    _send(_kbd(_SCAN_LALT, KEYEVENTF_SCANCODE))
+    _send(_kbd(_SCAN_LALT, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
+    user32.SetForegroundWindow(hwnd)
+    time.sleep(0.1)
+    return user32.GetForegroundWindow() == hwnd
+
+
+def escape_down() -> bool:
+    """Нажата ли Esc прямо сейчас — глобально, физическое состояние клавиши."""
+    return bool(user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
 
 
 # ---------- ввод ----------
@@ -274,9 +292,16 @@ def send_enter():
     _send(_kbd(alphabet.SCAN_ENTER, KEYEVENTF_KEYUP, vk=alphabet.VK_RETURN))
 
 
-def type_line(line, delay=0.002):
-    """Набирает строку символов алфавита и завершает Enter."""
+def type_line(line, delay=0.002, gate=None):
+    """Набирает строку символов алфавита и завершает Enter.
+
+    gate() вызывается перед каждым символом — ворота паузы/останова передатчика.
+    """
     for ch in line:
+        if gate:
+            gate()
         send_char(ch, delay)
+    if gate:
+        gate()
     send_enter()
     time.sleep(0.015)

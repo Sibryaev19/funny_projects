@@ -1,10 +1,13 @@
 """Юнит-тесты протокола: алфавит, кадры, zip/манифест/безопасная распаковка."""
 
+import base64
 import io
 import json
+import struct
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 from protocol import alphabet, archive, frames as fr
@@ -34,31 +37,63 @@ class TestAlphabet(unittest.TestCase):
 
 class TestFrames(unittest.TestCase):
     def test_frame_roundtrip(self):
-        for payload in (b"", b"A", b"x" * 126):
+        for payload in (b"", b"A", b"x" * 126, b"y" * (fr.FRAME_PAYLOAD - 1), b"z" * fr.FRAME_PAYLOAD):
             line = fr.encode_frame(5, fr.KIND_DATA, payload)
-            self.assertEqual(len(line), fr.LINE_LEN)
+            self.assertNotIn("=", line)                      # «=» не набрать
+            self.assertEqual(len(line) % 4, 0)
+            self.assertLessEqual(len(line), fr.MAX_LINE_LEN)
             seq, kind, got = fr.decode_line(line)
             self.assertEqual((seq, kind, got), (5, fr.KIND_DATA, payload))
+
+    def test_small_data_short_line(self):
+        full = fr.encode_frame(1, fr.KIND_DATA, b"z" * fr.FRAME_PAYLOAD)
+        self.assertEqual(len(full), fr.MAX_LINE_LEN)
+        self.assertLess(len(fr.encode_frame(1, fr.KIND_DATA, b"z" * 500)), len(full) // 4)
+
+    def test_old_126_byte_frame_decodes(self):
+        # кадры прежнего формата (ровно 180 символов) новый приёмник понимает
+        head = struct.pack(">HBH", 7, fr.KIND_DATA, 126)
+        body = bytes(range(126))
+        raw = head + body + struct.pack(">I", zlib.crc32(head + body) & 0xFFFFFFFF)
+        line = base64.b64encode(raw).decode("ascii")
+        self.assertEqual(len(line), 180)
+        self.assertEqual(fr.decode_line(line), (7, fr.KIND_DATA, body))
+
+    def test_payload_too_large(self):
+        with self.assertRaises(ValueError):
+            fr.encode_frame(1, fr.KIND_DATA, b"x" * (fr.FRAME_PAYLOAD + 1))
 
     def test_bad_lines(self):
         line = fr.encode_frame(1, fr.KIND_DATA, b"hello")
         self.assertIsNone(fr.decode_line(line[:-1]))            # другая длина
         self.assertIsNone(fr.decode_line(line[:10]))            # обрезана
-        broken = line[:90] + ("A" if line[90] != "A" else "B") + line[91:]
+        full = fr.encode_frame(1, fr.KIND_DATA, b"x" * fr.FRAME_PAYLOAD)
+        self.assertIsNone(fr.decode_line(full + full))          # длиннее любого кадра
+        broken = line[:10] + ("A" if line[10] != "A" else "B") + line[11:]
         self.assertIsNone(fr.decode_line(broken))               # битые данные -> CRC
         self.assertIsNone(fr.decode_line("!" * 180))            # не алфавит
 
     def test_build_frames(self):
-        data = bytes(range(256)) + b"\x00" * 44  # 300 байт
+        data = bytes(range(256)) + b"\x00" * 44  # 300 байт — один кадр
         h = archive.sha256_bytes(data)
         frames = fr.build_frames(data, h)
-        self.assertEqual(len(frames), 1 + 3 + 1)
+        self.assertEqual(len(frames), 1 + 1 + 1)
         self.assertEqual(frames[0][0], 0)
         self.assertEqual(frames[0][1], fr.KIND_HEADER)
         self.assertEqual(frames[-1][1], fr.KIND_END)
         hdr = json.loads(frames[0][2].decode("utf-8"))
         self.assertEqual(hdr["s"], len(data))
         self.assertEqual(hdr["h"], h)
+        collected = b"".join(p for (_, k, p) in frames if k == fr.KIND_DATA)
+        self.assertEqual(collected, data)
+
+    def test_build_frames_splits_by_3kb(self):
+        data = bytes(range(256)) * 30  # 7680 байт — три кадра
+        frames = fr.build_frames(data, archive.sha256_bytes(data))
+        self.assertEqual([k for (_, k, _) in frames],
+                         [fr.KIND_HEADER, fr.KIND_DATA, fr.KIND_DATA, fr.KIND_DATA, fr.KIND_END])
+        self.assertEqual([len(p) for (_, k, p) in frames if k == fr.KIND_DATA],
+                         [fr.FRAME_PAYLOAD, fr.FRAME_PAYLOAD, len(data) - 2 * fr.FRAME_PAYLOAD])
         collected = b"".join(p for (_, k, p) in frames if k == fr.KIND_DATA)
         self.assertEqual(collected, data)
 

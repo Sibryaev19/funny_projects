@@ -1,5 +1,6 @@
 """Тесты логики приёмника: сборка, дубли/битые строки, докачка после рестарта."""
 
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,9 @@ from pathlib import Path
 from protocol import archive, frames as fr
 from receiver.core import ReceiverCore, STATUS_DONE, STATUS_ERROR, STATUS_RECEIVING
 
-FILES = [("a.txt", b"hello world" * 10), ("sub/dir/b.bin", bytes(range(256)) * 2)]
+# big.bin не сжимается — архив занимает несколько кадров по 3 КБ
+FILES = [("a.txt", b"hello world" * 10), ("sub/dir/b.bin", bytes(range(256)) * 2),
+         ("big.bin", random.Random(7).randbytes(12000))]
 OTHER_FILES = [("other.bin", bytes(range(128)) * 3)]
 
 
@@ -77,15 +80,17 @@ class TestReceiverCore(unittest.TestCase):
             feed_lines(core1, lines[:3])  # заголовок + 2 кадра данных
             mid = core1.get_state()
             self.assertEqual(mid["status"], STATUS_RECEIVING)
-            self.assertEqual(mid["received"], 252)
+            two_frames = sum(len(fr.decode_line(ln)[2]) for ln in lines[1:3])
+            self.assertGreater(two_frames, 4096)  # строка длиннее старого лимита 512 — и доходит
+            self.assertEqual(mid["received"], two_frames)
 
             # «рестарт» бэкенда
             core2 = ReceiverCore(tmp)
             feed_lines(core2, [lines[0]])  # тот же заголовок
             resumed = core2.get_state()
             self.assertEqual(resumed["status"], STATUS_RECEIVING)
-            self.assertEqual(resumed["received"], 252)
-            self.assertAlmostEqual(resumed["progress"], 252 / len(zb), places=4)
+            self.assertEqual(resumed["received"], two_frames)
+            self.assertAlmostEqual(resumed["progress"], two_frames / len(zb), places=4)
 
             # повтор кадра 2 (дубль, отбрасывается) + остаток
             feed_lines(core2, lines[2:])
