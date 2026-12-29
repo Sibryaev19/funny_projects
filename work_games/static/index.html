@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Спуск — кооперативный рогалик</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app">
+  <div id="game-area">
+    <div id="game-wrap">
+      <canvas id="game" width="1152" height="672"></canvas>
+    </div>
+
+    <!-- HUD over the game area -->
+    <div id="hud" class="hidden">
+      <div id="hud-top-right" class="hud-panel">
+        <button id="menu-btn" class="btn small">Меню <span class="key">Tab</span></button>
+      </div>
+      <div id="boss-bar" class="hidden">
+        <div id="boss-name"></div>
+        <div class="bar boss-bar-bg"><div id="boss-hp-fill" class="bar-fill boss"></div></div>
+      </div>
+      <div id="hud-bottom-left" class="hud-panel">
+        <div id="hud-class">Класс</div>
+        <div class="bar-row"><span class="lbl hp-lbl">HP</span><div class="bar"><div id="hp-fill" class="bar-fill hp"></div></div><span id="hp-text" class="num"></span></div>
+        <div class="bar-row"><span class="lbl ar-lbl">БР</span><div class="bar"><div id="armor-fill" class="bar-fill armor"></div></div><span id="armor-text" class="num"></span></div>
+      </div>
+      <div id="hud-bottom-center" class="hud-panel">
+        <div id="hud-slots">
+          <div class="slot active" id="slot-0"><span class="slot-key" data-bind="swap">Q</span><span id="slot-0-name">—</span></div>
+          <div class="slot" id="slot-1"><span class="slot-key">Q</span><span id="slot-1-name">—</span></div>
+          <div class="slot item-slot" id="item-slot"><span class="slot-key" data-bind="item">F</span><span id="item-slot-name">—</span></div>
+        </div>
+        <div id="hud-abil-row">
+          <div class="abil" id="abil-box"><div class="abil-name"><span id="abil-name">Способность</span> <span class="key" data-bind="ability">Shift</span></div><div class="bar"><div id="abil-fill" class="bar-fill abil"></div></div></div>
+          <div class="super" id="super-box"><div class="abil-name"><span id="super-name">Супер</span> <span class="key" data-bind="super">Space</span></div><div class="bar"><div id="super-fill" class="bar-fill super"></div></div></div>
+        </div>
+      </div>
+      <div id="downed-hint" class="hidden">
+        <div class="big">ВЫ ЛЕЖИТЕ</div>
+        <div>Напарник рядом поднимет вас <span id="revive-text"></span></div>
+      </div>
+      <div id="toasts"></div>
+    </div>
+  </div>
+
+  <!-- Persistent right-side info panel -->
+  <aside id="side-panel" class="hidden">
+    <section class="side-section">
+      <div id="room-info">Комната</div>
+      <div id="room-sub" class="muted"></div>
+      <canvas id="minimap" width="270" height="160"></canvas>
+      <div class="map-legend">
+        <span><i class="lg start"></i>старт</span>
+        <span><i class="lg enemy"></i>враги</span>
+        <span><i class="lg safe"></i>безопасно</span>
+        <span><i class="lg boss"></i>босс</span>
+        <span class="muted">тусклые — не посещены</span>
+      </div>
+    </section>
+    <section class="side-section">
+      <h3>Статистика</h3>
+      <div class="side-res"><span class="ico coin">●</span><span>Монеты</span><b id="side-coins">0</b></div>
+      <div class="side-res"><span class="ico energy">◆</span><span>Энергия</span><b id="side-energy">0</b></div>
+      <div id="side-online" class="muted">1 онлайн</div>
+      <div class="stats-grid">
+        <div><span>Убийства</span><b id="st-kills">0</b></div>
+        <div><span>Смерти</span><b id="st-deaths">0</b></div>
+        <div><span>Комнаты</span><b id="st-rooms">0</b></div>
+        <div><span>Боссы</span><b id="st-bosses">0</b></div>
+        <div><span>Глубина</span><b id="st-depth">0</b></div>
+        <div><span>Время</span><b id="st-time">0:00</b></div>
+      </div>
+    </section>
+    <section class="side-section">
+      <h3>Класс</h3>
+      <div id="side-class"></div>
+      <div id="side-ability" class="side-desc"></div>
+      <div id="side-super" class="side-desc sup"></div>
+    </section>
+    <section class="side-section">
+      <h3>Снаряжение</h3>
+      <div id="side-gear"></div>
+    </section>
+    <section class="side-section">
+      <h3>Подсказки</h3>
+      <div id="side-hints" class="controls-list"></div>
+    </section>
+  </aside>
+
+  <!-- Defeat overlay -->
+  <div id="defeat-overlay" class="overlay hidden">
+    <div class="defeat-box">
+      <div class="defeat-title">ВЫ ПРОИГРАЛИ</div>
+      <div id="defeat-sub">Все игроки лежат. Подземелье поглотило вашу команду.</div>
+      <button id="defeat-restart-btn" class="btn primary hidden">Рестарт этажа</button>
+      <div id="defeat-wait" class="muted">Создатель может перезапустить этаж из меню</div>
+    </div>
+  </div>
+
+  <!-- Side menu: only restart, exit, key bindings, participants -->
+  <aside id="side-menu" class="hidden">
+    <div class="menu-head"><h2>Меню</h2><button id="menu-close" class="btn icon">✕</button></div>
+    <section class="menu-section creator-only hidden">
+      <h3>Управление сервером</h3>
+      <div class="row gap">
+        <button id="restart-btn" class="btn danger">Рестарт этажа</button>
+        <button id="players-btn" class="btn">Участники…</button>
+      </div>
+    </section>
+    <section class="menu-section">
+      <h3>Игра</h3>
+      <button id="exit-btn" class="btn">Выйти из игры</button>
+    </section>
+    <section class="menu-section">
+      <h3>Настройки управления</h3>
+      <div id="keybinds-list" class="keybinds-list"></div>
+      <div class="row gap keybinds-foot">
+        <button id="keybinds-reset" class="btn small">Сбросить клавиши</button>
+        <span id="keybinds-msg" class="muted"></span>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Admin participants modal -->
+  <div id="players-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head"><h2>Участники</h2><button id="players-close" class="btn icon">✕</button></div>
+      <div class="muted">Меняйте HP, монеты и энергию любого игрока и нажимайте «Применить».</div>
+      <div class="ptable head"><span>Игрок</span><span>HP</span><span>Монеты</span><span>Энергия</span><span></span></div>
+      <div id="players-list"></div>
+    </div>
+  </div>
+
+  <!-- Join screen -->
+  <div id="join-screen">
+    <div class="join-box">
+      <div class="title">СПУСК</div>
+      <div class="subtitle">кооперативный рогалик · один сервер — все в подземелье</div>
+      <div class="join-form">
+        <label for="nick-input">Ник</label>
+        <input id="nick-input" maxlength="20" autocomplete="off" placeholder="Ваш ник" spellcheck="false" />
+        <div id="class-cards"></div>
+        <div id="join-error" class="error"></div>
+        <button id="join-btn" class="btn primary big">Войти в подземелье</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Disconnect overlay -->
+  <div id="disconnect-overlay" class="overlay hidden">
+    <div class="defeat-box">
+      <div class="defeat-title small">СВЯЗЬ ПОТЕРЯНА</div>
+      <div id="disconnect-msg">Соединение с сервером прервано.</div>
+      <button id="reload-btn" class="btn primary">Перезагрузить</button>
+    </div>
+  </div>
+</div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "server": {
+    "host": "0.0.0.0",
+    "port": 9000,
+    "tick_rate": 30,
+    "snapshot_rate": 30,
+    "max_players": 64,
+    "profile_file": "data/players.json",
+    "autosave_seconds": 5.0
+  },
+  "world": {
+    "room_width": 24,
+    "room_height": 14,
+    "tile_size": 48,
+    "room_probs": {"enemy": 0.70, "safe": 0.20, "boss": 0.10},
+    "safe_subtypes": {"shop": 0.34, "supplies": 0.33, "object": 0.33},
+    "start_doors_min": 2,
+    "start_doors_max": 4,
+    "room_doors_min": 2,
+    "room_doors_max": 4,
+    "obstacle_clusters_min": 1,
+    "obstacle_clusters_max": 4,
+    "obstacle_size_min": 1,
+    "obstacle_size_max": 3,
+    "player_radius": 0.36,
+    "enemy_hitbox_factor": 0.85,
+    "enemy_contact_cooldown": 0.7,
+    "personal_pickup_radius": 0.9,
+    "pickup_range": 1.3,
+    "pickup_ttl": 30.0,
+    "pickup_scatter": 0.5,
+    "revive_time": 2.0,
+    "revive_range": 1.7,
+    "revive_hp_fraction": 0.35,
+    "clear_revive_hp_fraction": 0.35,
+    "room_clear_chest_chance": 1.0,
+    "chest_weapon_chance": 0.5,
+    "room_clear_potion_chance": 0.15,
+    "room_load_radius": 2,
+    "starter_weapon": "knife",
+    "waves": {
+      "max_waves": 5,
+      "depth_divisor": 2,
+      "delay": 0.8,
+      "base_enemies": 3,
+      "enemies_per_depth": 1.0,
+      "extra_player_factor": 0.25,
+      "max_wave_size": 30,
+      "spawn_min_distance": 3.5
+    },
+    "limits": {
+      "max_active_enemies": 80,
+      "max_bullets": 600
+    }
+  },
+  "economy": {
+    "start_coins": 0,
+    "start_energy": 50,
+    "energy_cap": 999
+  },
+  "armor": {
+    "regen_delay": 3.5,
+    "regen_rate": 10.0
+  },
+  "super": {
+    "max": 100,
+    "per_kill": 15,
+    "per_boss_kill": 50
+  },
+  "scaling": {
+    "hp_per_depth": 0.10,
+    "dmg_per_depth": 0.06,
+    "hp_per_extra_player": 0.05,
+    "elite_depth_divisor": 4,
+    "elite_hp": 0.30,
+    "elite_dmg": 0.20,
+    "elite_speed": 0.05,
+    "elite_colors": ["#b06bff", "#ff6b6b", "#ffb347"]
+  },
+  "shops": {
+    "offers": 3,
+    "min_weapons": 1
+  },
+  "safe_objects": {
+    "chest": 0.34,
+    "altar": 0.33,
+    "fountain": 0.33,
+    "altar_cost": 25,
+    "altar_super_gain": 50,
+    "fountain_heal_fraction": 0.4,
+    "supplies_min": 2,
+    "supplies_max": 3
+  },
+  "boss_common": {
+    "phase2_hp_fraction": 0.5,
+    "phase2_speed_mult": 1.3,
+    "phase2_cooldown_mult": 0.7,
+    "initial_cd_min": 0.45,
+    "initial_cd_max": 0.85
+  },
+  "classes": {
+    "knight": {
+      "name": "Рыцарь",
+      "desc": "Крепкий танк: много здоровья и брони, щит и вихрь.",
+      "hp": 140,
+      "armor": 80,
+      "speed": 4.9,
+      "skin": {"body": "#c9d1d9", "accent": "#d64545", "shape": "knight"},
+      "ability": "shield",
+      "super": "whirlwind"
+    },
+    "ranger": {
+      "name": "Стрелок",
+      "desc": "Быстрый и вёрткий: кувырок с неуязвимостью и шквальный огонь.",
+      "hp": 100,
+      "armor": 50,
+      "speed": 5.5,
+      "skin": {"body": "#79c267", "accent": "#6b4f2a", "shape": "ranger"},
+      "ability": "dodge",
+      "super": "barrage"
+    },
+    "mage": {
+      "name": "Маг",
+      "desc": "Хрупкий, но опасный: заморозка и метеоритный дождь.",
+      "hp": 80,
+      "armor": 30,
+      "speed": 5.2,
+      "skin": {"body": "#6b8cff", "accent": "#3b3f8f", "shape": "mage"},
+      "ability": "freeze",
+      "super": "meteor"
+    },
+    "medic": {
+      "name": "Медик",
+      "desc": "Поддержка: лечит союзников и поднимает лежачих.",
+      "hp": 95,
+      "armor": 40,
+      "speed": 5.2,
+      "skin": {"body": "#f2f2f2", "accent": "#e04f4f", "shape": "medic"},
+      "ability": "heal",
+      "super": "second_wind"
+    }
+  },
+  "abilities": {
+    "shield": {"name": "Щит", "desc": "2.5 с неуязвимости.", "cooldown": 10.0, "duration": 2.5},
+    "dodge": {"name": "Кувырок", "desc": "Рывок на 3 тайла с неуязвимостью.", "cooldown": 6.0, "distance": 3.0, "dash_speed": 16.0, "invuln": 0.25},
+    "freeze": {"name": "Заморозка", "desc": "15 урона и замедление врагов в радиусе 4.", "cooldown": 9.0, "radius": 4.0, "damage": 15, "slow_factor": 0.5, "duration": 3.0},
+    "heal": {"name": "Ремкомплект", "desc": "Лечит себя и союзников рядом на 35 HP.", "cooldown": 11.0, "radius": 3.0, "heal": 35}
+  },
+  "supers": {
+    "whirlwind": {"name": "Вихрь", "desc": "3 с вихрь вокруг: 35 урона каждые 0.3 с, отбрасывание.", "duration": 3.0, "tick": 0.3, "damage": 35, "radius": 2.5, "knockback": 2.0},
+    "barrage": {"name": "Шквал", "desc": "6 с: +100% скорострельность и +30% урона.", "duration": 6.0, "fire_rate_mult": 2.0, "damage_mult": 1.3},
+    "meteor": {"name": "Метеоритный дождь", "desc": "8 метеоров за 2 с, урон 50 в радиусе 1.8.", "duration": 2.0, "count": 8, "damage": 50, "radius": 1.8},
+    "second_wind": {"name": "Второе дыхание", "desc": "Поднимает всех лежачих, лечит на 50%, щит 3 с.", "heal_fraction": 0.5, "shield_duration": 3.0}
+  },
+  "weapons": {
+    "knife": {
+      "name": "Нож", "desc": "Базовое холодное оружие: ближний бой, не тратит энергию.",
+      "kind": "melee", "damage": 12, "cooldown": 0.35, "energy_cost": 0,
+      "range": 1.4, "arc_deg": 110.0, "knockback": 0.6,
+      "color": "#cfd6e2", "price": 0, "starter_only": true
+    },
+    "pistol": {
+      "name": "Пистолет", "desc": "Надёжный стартовый ствол.",
+      "kind": "gun", "damage": 12, "cooldown": 0.30, "energy_cost": 1,
+      "speed": 22.0, "lifetime": 0.9, "radius": 0.10, "pellets": 1, "spread_deg": 0.0, "pierce": 0,
+      "color": "#ffd866", "price": 30
+    },
+    "smg": {
+      "name": "Автомат", "desc": "Быстрая очередь с разбросом.",
+      "kind": "gun", "damage": 7, "cooldown": 0.09, "energy_cost": 1,
+      "speed": 24.0, "lifetime": 0.8, "radius": 0.08, "pellets": 1, "spread_deg": 7.0, "pierce": 0,
+      "color": "#ffb347", "price": 50
+    },
+    "shotgun": {
+      "name": "Дробовик", "desc": "Веер дроби в упор.",
+      "kind": "gun", "damage": 7, "cooldown": 0.75, "energy_cost": 2,
+      "speed": 20.0, "lifetime": 0.35, "radius": 0.09, "pellets": 6, "spread_deg": 30.0, "pierce": 0,
+      "color": "#ff8b5c", "price": 50
+    },
+    "sniper": {
+      "name": "Снайперка", "desc": "Мощный выстрел, пробивает одну цель.",
+      "kind": "gun", "damage": 50, "cooldown": 0.95, "energy_cost": 2,
+      "speed": 34.0, "lifetime": 1.4, "radius": 0.10, "pellets": 1, "spread_deg": 0.0, "pierce": 1,
+      "color": "#7be0ff", "price": 60
+    },
+    "staff": {
+      "name": "Посох", "desc": "Самонаводящиеся магические снаряды.",
+      "kind": "gun", "damage": 14, "cooldown": 0.28, "energy_cost": 1,
+      "speed": 14.0, "lifetime": 2.2, "radius": 0.13, "pellets": 1, "spread_deg": 0.0, "pierce": 0,
+      "homing": 6.0, "color": "#c792ea", "price": 45
+    },
+    "sword": {
+      "name": "Меч", "desc": "Ближний бой, не тратит энергию.",
+      "kind": "melee", "damage": 30, "cooldown": 0.42, "energy_cost": 0,
+      "range": 1.6, "arc_deg": 120.0,
+      "color": "#dfe6ee", "price": 35
+    },
+    "rocket": {
+      "name": "Ракетница", "desc": "Взрыв по площади.",
+      "kind": "rocket", "damage": 40, "cooldown": 1.2, "energy_cost": 2,
+      "speed": 12.0, "lifetime": 1.6, "radius": 0.20,
+      "aoe_radius": 1.8, "aoe_damage": 25,
+      "color": "#ff6b6b", "price": 60
+    },
+    "frost_staff": {
+      "name": "Ледяной посох", "desc": "Замедляет врагов.",
+      "kind": "gun", "damage": 8, "cooldown": 0.45, "energy_cost": 2,
+      "speed": 16.0, "lifetime": 1.0, "radius": 0.14, "pellets": 1, "spread_deg": 0.0, "pierce": 0,
+      "slow_factor": 0.6, "slow_duration": 2.0, "color": "#8fd3ff", "price": 45
+    }
+  },
+  "enemies": {
+    "slime": {
+      "name": "Слизень", "behavior": "slime",
+      "hp": 28, "speed": 2.2, "radius": 0.38, "damage": 8,
+      "color": "#5fd47a", "min_depth": 0, "weight": 3.0,
+      "split": {"count": 2, "hp": 10, "speed": 2.9, "radius": 0.26, "damage": 5},
+      "loot": {"coins": {"chance": 0.60, "min": 1, "max": 2}, "energy": {"chance": 0.50, "min": 1, "max": 2}}
+    },
+    "goblin": {
+      "name": "Гоблин-стрелок", "behavior": "shooter",
+      "hp": 24, "speed": 2.6, "radius": 0.34, "damage": 7,
+      "color": "#e0a96d", "min_depth": 1, "weight": 3.0,
+      "preferred_range": 6.0, "shoot_cooldown": 1.8, "spread_deg": 4.0,
+      "projectile": {"speed": 9.0, "damage": 7, "radius": 0.12, "color": "#ff9f43", "lifetime": 2.5},
+      "loot": {"coins": {"chance": 0.60, "min": 1, "max": 3}, "energy": {"chance": 0.55, "min": 1, "max": 2}}
+    },
+    "boar": {
+      "name": "Кабан", "behavior": "charger",
+      "hp": 55, "speed": 2.2, "radius": 0.45, "damage": 18,
+      "color": "#b07a5c", "min_depth": 2, "weight": 2.5,
+      "trigger_range": 6.0, "windup": 0.7, "charge_speed": 12.0, "charge_time": 0.55, "charge_cooldown": 2.0,
+      "loot": {"coins": {"chance": 0.70, "min": 2, "max": 4}, "energy": {"chance": 0.60, "min": 2, "max": 3}}
+    },
+    "skeleton_mage": {
+      "name": "Скелет-маг", "behavior": "fan",
+      "hp": 34, "speed": 2.0, "radius": 0.36, "damage": 7,
+      "color": "#d7d7e6", "min_depth": 3, "weight": 2.0,
+      "preferred_range": 6.5, "shoot_cooldown": 2.2, "fan_count": 3, "fan_spread_deg": 30.0,
+      "projectile": {"speed": 8.0, "damage": 7, "radius": 0.12, "color": "#c792ea", "lifetime": 2.5},
+      "loot": {"coins": {"chance": 0.70, "min": 2, "max": 4}, "energy": {"chance": 0.70, "min": 2, "max": 4}}
+    },
+    "bomber": {
+      "name": "Бомбер", "behavior": "bomber",
+      "hp": 20, "speed": 3.3, "radius": 0.34, "damage": 25,
+      "color": "#ff7b54", "min_depth": 4, "weight": 2.0,
+      "fuse_range": 1.4, "fuse_time": 1.0, "explosion_radius": 2.0, "explosion_damage": 25,
+      "loot": {"coins": {"chance": 0.50, "min": 1, "max": 3}, "energy": {"chance": 0.50, "min": 2, "max": 3}}
+    }
+  },
+  "bosses": {
+    "slime_king": {
+      "name": "Король слизней", "behavior": "boss_slime_king",
+      "hp": 600, "speed": 2.0, "radius": 1.0, "damage": 15,
+      "color": "#3fbf6f",
+      "jump": {"cooldown": 3.2, "windup": 0.6, "radius": 2.2, "damage": 20, "range": 8.0},
+      "ring": {"cooldown": 4.0, "count": 12, "speed": 7.0, "damage": 10, "radius": 0.14, "color": "#57d98a", "lifetime": 3.0},
+      "summon": {"cooldown": 7.0, "count": 3, "enemy": "slime"},
+      "loot": {"coins": {"min": 25, "max": 40}, "energy": {"min": 20, "max": 30}, "weapon": true, "potion_chance": 0.5}
+    },
+    "necromancer": {
+      "name": "Некромант", "behavior": "boss_necromancer",
+      "hp": 520, "speed": 2.2, "radius": 0.7, "damage": 12,
+      "color": "#9b6bff",
+      "fan": {"cooldown": 2.2, "count": 5, "spread_deg": 50.0, "speed": 8.0, "damage": 8, "radius": 0.13, "color": "#c792ea", "lifetime": 2.5},
+      "summon": {"cooldown": 8.0, "count": 3, "enemy": "skeleton_mage"},
+      "teleport": {"cooldown": 5.0, "min_dist": 2.5},
+      "loot": {"coins": {"min": 25, "max": 40}, "energy": {"min": 20, "max": 30}, "weapon": true, "potion_chance": 0.5}
+    },
+    "golem": {
+      "name": "Голем", "behavior": "boss_golem",
+      "hp": 800, "speed": 1.8, "radius": 1.1, "damage": 20,
+      "color": "#c98d4a",
+      "charge": {"cooldown": 4.5, "windup": 0.5, "speed": 11.0, "time": 0.7, "damage": 25},
+      "slam": {"cooldown": 6.0, "windup": 0.5, "radius": 3.0, "damage": 20},
+      "phase2_ring": {"cooldown": 5.0, "count": 14, "speed": 6.5, "damage": 10, "radius": 0.15, "color": "#ffb347", "lifetime": 3.0},
+      "loot": {"coins": {"min": 30, "max": 50}, "energy": {"min": 25, "max": 35}, "weapon": true, "potion_chance": 0.5}
+    }
+  },
+  "items": {
+    "potion": {"name": "Зелье лечения", "desc": "+40 HP.", "effect": "heal", "amount": 40, "price": 20, "color": "#ff5c7a"},
+    "bomb": {"name": "Бомба", "desc": "Взрыв вокруг: 60 урона в радиусе 3.", "effect": "bomb", "damage": 60, "radius": 3.0, "price": 25, "color": "#ff8b3d"},
+    "shield": {"name": "Щит", "desc": "3 с неуязвимости.", "effect": "shield", "duration": 3.0, "price": 30, "color": "#6bd5ff"},
+    "energy_drink": {"name": "Энергетик", "desc": "+50% скорости на 6 с.", "effect": "speed", "mult": 1.5, "duration": 6.0, "price": 20, "color": "#ffe066"},
+    "super_charge": {"name": "Супер-заряд", "desc": "+50 к супер-способности.", "effect": "super", "amount": 50, "price": 30, "color": "#b48cff"}
+  }
+}
