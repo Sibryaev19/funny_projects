@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>FunnyPipe — ПК (прототип: два лица)</title>
+<style>
+  :root {
+    --bg: #f3f5f9; --panel: #ffffff; --line: #d9e0ea; --line-soft: #e9eef5;
+    --text: #1b2430; --muted: #64748b; --accent: #2563eb; --accent-hover: #1d4fd8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+  }
+  button {
+    height: 32px; padding: 0 12px; font: inherit; color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #f5f8fc; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  input { font: inherit; color: var(--text); height: 30px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+  input:disabled { background: #f1f4f9; color: var(--muted); }
+  .grow { flex: 1; }
+
+  /* ---------- демо-панель (в приложении её нет) ---------- */
+  .demo {
+    background: #33230f; border-bottom: 1px dashed #a8763a; color: #ffd9a0;
+    padding: 8px 14px; display: flex; gap: 8px 20px; align-items: center; flex-wrap: wrap;
+  }
+  .demo b { font-size: 12px; letter-spacing: .5px; color: #ffb35c; }
+  .demo .seg { display: flex; gap: 6px; align-items: center; }
+  .demo .note { color: #e8c391; font-size: 12px; }
+  .demo button { font: inherit; background: #241a0c; color: #ffd9a0; border: 1px solid #7a5a2a; border-radius: 7px; padding: 4px 10px; }
+  .demo button.on { background: #ffb35c; color: #241a0c; font-weight: 600; }
+  body.fullscreen .demo { display: none; }
+
+  /* ================= ЛИЦО 1: ОТДАЧА (вид img_translator_v2) ================= */
+  #faceTx { display: flex; flex-direction: column; min-height: calc(100vh - 43px); padding: 0 18px 18px; }
+  body.rx-mode #faceTx { display: none; }
+
+  .tx-head { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+  .tx-head h1 { font-size: 18px; margin: 0; }
+  .tx-head .sub { color: var(--muted); font-size: 12px; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 12px;
+  }
+  .panel h2 { font-size: 13.5px; margin: 0 0 8px; }
+  .queue-list { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; background: #fafcff; }
+  .queue-list li { display: flex; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); }
+  .queue-list li:last-child { border-bottom: 0; }
+  .queue-list .q-name { font-weight: 600; white-space: nowrap; }
+  .queue-list .q-path { color: var(--muted); font-family: Consolas, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .img-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 18px; }
+  .img-fields label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+  .img-fields input { width: 110px; }
+
+  .tx-stage { margin-bottom: 9px; }
+  #pic { display: block; margin: 0 auto; image-rendering: pixelated; background: #fff; outline: none; box-shadow: 0 2px 10px rgba(20, 30, 50, .14); }
+  body.fit .tx-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    background: #e6e9ee; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow: hidden; }
+  body.fit #pic { max-width: 100%; max-height: 100%; width: auto; height: auto; cursor: pointer; }
+  body.fit #faceTx, body.fullscreen #faceTx { height: 100vh; min-height: 0; }
+  body.fit #txSetup, body.fullscreen #txSetup { display: none; }
+  body.fullscreen { overflow: hidden; }
+
+  .tx-panel {
+    flex: 0 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 9px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .tx-panel button { height: 36px; padding: 0 18px; }
+  #txInfo { color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+  #numberHint { color: #a60; font-family: Consolas, monospace; font-size: 12px; }
+
+  /* ================= ЛИЦО 2: ПРИЁМ (вид 01-keyboard-transfer) ================= */
+  #faceRx { display: none; position: fixed; inset: 0; background: #ffffff; color: #111;
+    padding: 16px; overflow: auto; }
+  body.rx-mode #faceRx { display: block; }
+  body.rx-mode { background: #fff; }
+
+  #anchor { width: 420px; height: 110px; border: 4px solid #FF00FF; text-align: center; user-select: none; cursor: default; }
+  #anchor h1 { font-size: 18px; margin: 10px 0 6px; }
+  #anchor .hint { font-size: 12px; color: #555555; }
+  .controls { margin-top: 14px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .controls input { width: 420px; }
+  .widgets { display: flex; align-items: center; margin-top: 16px; }
+  .bar-outer { width: 240px; height: 24px; border: 4px solid #00FFFF; background: #000; }
+  .bar-fill { height: 24px; width: 0; background: #00FF00; }
+  .chip-outer { width: 24px; height: 24px; border: 4px solid #00FFFF; margin-left: 24px; background: #000; }
+  #chipInner { width: 24px; height: 24px; background: #808080; }
+  #statusText { margin-top: 12px; font-size: 14px; }
+  #progressText { margin-top: 4px; font-size: 13px; color: #444; }
+  #rxKeys { margin-top: 6px; font-family: Consolas, monospace; font-size: 12px; color: #a60; min-height: 15px; max-width: 70%; word-break: break-all; }
+  .rx-note { margin-top: 18px; color: var(--muted); font-size: 12px; max-width: 560px; }
+  .flash { position: fixed; inset: 0; pointer-events: none; outline: 4px solid #7dd3fc; outline-offset: -4px; opacity: 0; transition: opacity .2s; }
+  .flash.on { opacity: .95; }
+</style>
+</head>
+<body>
+
+  <!-- ДЕМО-ПАНЕЛЬ: только в прототипе -->
+  <div class="demo">
+    <b>ПРОТОТИП</b>
+    <span class="seg">Состояние:
+      <button id="stIdle" class="on" type="button">1 · Простое (отдача)</button>
+      <button id="stTx" type="button">1 · Отдаём экраном</button>
+      <button id="stRx" type="button">2 · Приём клавиатурой</button>
+    </span>
+    <span class="note">Одна страница, два лица: отдача (вид v2) ⇄ приём (вид приёмника). Набери буквы в простое — приём включится сам.</span>
+  </div>
+
+  <!-- ================= ЛИЦО 1: ОТДАЧА ================= -->
+  <div id="faceTx">
+    <header class="tx-head">
+      <h1>FunnyPipe — ПК · отдача</h1>
+      <span class="sub" id="txStatus">передач нет</span>
+      <div class="grow"></div>
+      <button type="button" disabled title="в прототипе не работает">⚙ Настройки</button>
+      <button type="button" id="btnToRx">Принять клавиатурой</button>
+    </header>
+
+    <div id="txSetup">
+      <section class="panel">
+        <h2>Что передавать</h2>
+        <ul class="queue-list">
+          <li><span class="q-name">отчёт.docx</span><span class="q-path">D:\work\отчёт.docx · 47 КБ</span></li>
+          <li><span class="q-name">схема.png</span><span class="q-path">D:\work\img\схема.png · 312 КБ</span></li>
+        </ul>
+        <button type="button" id="btnPick" disabled title="в прототипе не работает">Выбрать файлы…</button>
+      </section>
+      <section class="panel">
+        <h2>Параметры изображения</h2>
+        <div class="img-fields">
+          <label>Сетка, ширина <input type="number" value="320" disabled></label>
+          <label>Сетка, высота <input type="number" value="160" disabled></label>
+          <label>Ячейка, px <input type="number" value="5" disabled></label>
+          <label>Цветов <input type="number" value="8" disabled></label>
+        </div>
+      </section>
+    </div>
+
+    <div class="tx-stage"><canvas id="pic" width="1600" height="800"></canvas></div>
+
+    <div class="tx-panel">
+      <button id="btnSend" class="primary" type="button">Передать</button>
+      <button id="btnStop" type="button" disabled>Стоп</button>
+      <button id="btnFull" type="button">Во весь экран</button>
+      <span id="numberHint"></span>
+      <span class="grow"></span>
+      <span id="txInfo"></span>
+    </div>
+  </div>
+
+  <!-- ================= ЛИЦО 2: ПРИЁМ ================= -->
+  <div id="faceRx">
+    <div id="anchor">
+      <h1>FunnyPipe — приём</h1>
+      <div class="hint">Зона фокуса: клик сюда включает приём клавиш</div>
+    </div>
+
+    <div class="controls">
+      <label>Папка приёма: <input id="dest" type="text" value="D:\incoming" disabled></label>
+      <button type="button" disabled title="в прототипе не работает">Применить</button>
+      <button type="button" disabled title="в прототипе не работает">Выбрать…</button>
+    </div>
+
+    <div class="widgets">
+      <div class="bar-outer"><div class="bar-fill" id="barFill"></div></div>
+      <div class="chip-outer"><div id="chipInner"></div></div>
+    </div>
+
+    <div id="statusText">Ожидание передачи</div>
+    <div id="progressText"></div>
+    <div id="rxKeys"></div>
+
+    <div class="rx-note">
+      Это лицо страницы появляется, когда с ноутбука приходит заголовок передачи
+      (или по кнопке «Принять клавиатурой»). Бар и чип читает ноутбук со скриншота
+      окна. В прототипе 200 нажатий = 100%; после «Готово» страница сама вернётся
+      в лицо отдачи.
+    </div>
+    <div class="flash" id="flash"></div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------- картинка-кадр (как в v2) ----------
+  var W = 320, H = 160, CELL = 5, BORDER = 2, MARGIN = 1, FINDER = 7, HEADER_BITS = 112;
+  var PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"];
+  var TOTAL = 25;
+
+  var cv = document.getElementById("pic");
+  var c = cv.getContext("2d");
+  var state = "idle";            // idle | tx | rx
+  var frame = 1, doneRx = false, rxGot = 0, rxTotalKeys = 200;
+  var numberBuf = "", numberTimer = null, doneTimer = null;
+
+  var txStatus = document.getElementById("txStatus");
+  var txInfo = document.getElementById("txInfo");
+  var numberHint = document.getElementById("numberHint");
+  var statusText = document.getElementById("statusText");
+  var progressText = document.getElementById("progressText");
+  var barFill = document.getElementById("barFill");
+  var chipInner = document.getElementById("chipInner");
+
+  function rnd(seed) {
+    var s = (seed >>> 0) || 1;
+    return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+  function finderBlack(x, y) {
+    return x === 0 || x === FINDER - 1 || y === 0 || y === FINDER - 1 ||
+           (x >= 2 && x <= 4 && y >= 2 && y <= 4);
+  }
+
+  function drawPicture(kind, k) {
+    var innerW = W - 2 * (BORDER + MARGIN), innerH = H - 2 * (BORDER + MARGIN);
+    var headerRows = Math.ceil(HEADER_BITS / innerW);
+    var headerY0 = BORDER + MARGIN + FINDER;
+    var r = rnd(k * 2654435761 + 12345);
+    c.fillStyle = "#ffffff";
+    c.fillRect(0, 0, cv.width, cv.height);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var col;
+        var inBorder = x < BORDER || y < BORDER || x >= W - BORDER || y >= H - BORDER;
+        if (inBorder) col = "#f0f";
+        else {
+          var ix = x - BORDER - MARGIN, iy = y - BORDER - MARGIN;
+          var fx = -1, fy = -1;
+          if (ix < FINDER && iy < FINDER) { fx = ix; fy = iy; }
+          else if (ix >= innerW - FINDER && iy < FINDER) { fx = ix - (innerW - FINDER); fy = iy; }
+          else if (ix < FINDER && iy >= innerH - FINDER) { fx = ix; fy = iy - (innerH - FINDER); }
+          if (fx >= 0) col = finderBlack(fx, fy) ? "#000" : "#fff";
+          else if (y >= headerY0 && y < headerY0 + headerRows) {
+            if (kind === "preview") col = "#cde";
+            else col = ((((k << 8) | TOTAL) >> (x - BORDER - MARGIN)) & 1) ? "#89a" : "#cde";
+          } else if (kind === "preview") col = PALETTE[(ix + iy) % PALETTE.length];
+          else col = PALETTE[Math.floor(r() * PALETTE.length)];
+        }
+        c.fillStyle = col;
+        c.fillRect(x * CELL, y * CELL, CELL, CELL);
+      }
+    }
+  }
+
+  // ---------- отрисовка состояния ----------
+  function render() {
+    document.body.classList.toggle("rx-mode", state === "rx");
+    document.body.classList.toggle("fit", state === "tx");
+
+    if (state === "idle") {
+      drawPicture("preview", 0);
+      txStatus.textContent = "передач нет · набор клавиш с ноутбука включит приём";
+      txInfo.textContent = "";
+      numberHint.textContent = "";
+    } else if (state === "tx") {
+      drawPicture("frame", frame);
+      txStatus.textContent = "отдаём · кадр " + frame + " / " + TOTAL;
+      txInfo.textContent = "клик по картинке = следующий кадр · цифры = перейти к кадру";
+      numberHint.textContent = "";
+    } else {
+      var p = Math.min(1, rxGot / rxTotalKeys);
+      barFill.style.width = Math.round(p * 240) + "px";
+      chipInner.style.background = doneRx ? "#0000FF" : "#00FF00";
+      statusText.textContent = doneRx ? "Передача завершена" : "Приём данных…";
+      progressText.textContent = Math.round(rxGot * 241) + " / " + (rxTotalKeys * 241) + " Б (" + Math.round(p * 100) + "%)";
+    }
+
+    document.getElementById("btnSend").disabled = state !== "idle";
+    document.getElementById("btnStop").disabled = state === "idle";
+    document.getElementById("stIdle").classList.toggle("on", state === "idle");
+    document.getElementById("stTx").classList.toggle("on", state === "tx");
+    document.getElementById("stRx").classList.toggle("on", state === "rx");
+  }
+
+  function setState(s) {
+    state = s;
+    clearTimeout(doneTimer);
+    numberBuf = "";
+    if (s === "idle") { doneRx = false; rxGot = 0; }
+    if (s === "tx") { frame = 1; }
+    if (s === "rx") {
+      doneRx = false; rxGot = 0;
+      document.getElementById("rxKeys").textContent = "";
+      statusText.textContent = "Приём данных…";
+    }
+    render();
+  }
+
+  function rxFlash() {
+    var f = document.getElementById("flash");
+    f.classList.add("on");
+    setTimeout(function () { f.classList.remove("on"); }, 300);
+  }
+
+  // ---------- клики ----------
+  cv.addEventListener("click", function () {
+    if (state === "tx") { frame = frame < TOTAL ? frame + 1 : 1; render(); } // «ACK» с ноутбука
+  });
+  document.getElementById("anchor").addEventListener("mousedown", rxFlash);
+
+  // ---------- клавиатура: маршрутизация по состоянию ----------
+  function mapKey(e) {
+    var code = e.code || "";
+    if (code === "Enter" || code === "NumpadEnter") return "\n";
+    if (/^Key[A-Z]$/.test(code)) { var l = code.slice(3); return e.shiftKey ? l : l.toLowerCase(); }
+    if (/^Digit[0-9]$/.test(code)) return e.shiftKey ? null : code.slice(5);
+    if (code === "Equal" && e.shiftKey) return "+";
+    if (code === "Slash" && !e.shiftKey) return "/";
+    return null;
+  }
+
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    var ch = mapKey(e);
+    if (ch === null) return;
+    e.preventDefault();
+
+    if (state === "tx") {
+      // цифры = коррекция номера кадра (как в v2)
+      if (!/^[0-9]$/.test(ch)) return;
+      numberBuf += ch;
+      numberHint.textContent = "переход к кадру: " + numberBuf + "_";
+      clearTimeout(numberTimer);
+      numberTimer = setTimeout(function () {
+        var n = parseInt(numberBuf, 10);
+        numberBuf = "";
+        numberHint.textContent = "";
+        if (n >= 1 && n <= TOTAL) { frame = n; render(); }
+      }, 700);
+    } else if (state === "rx") {
+      if (doneRx) return;
+      rxGot += 1;
+      document.getElementById("rxKeys").textContent =
+        (document.getElementById("rxKeys").textContent + (ch === "\n" ? "⏎" : ch)).slice(-48);
+      if (rxGot >= rxTotalKeys) {
+        doneRx = true;
+        render();
+        doneTimer = setTimeout(function () { setState("idle"); }, 1600); // автоматический возврат
+        return;
+      }
+      render();
+    } else {
+      // простое: заголовок с ноутбука = команда «включи приём»
+      setState("rx");
+    }
+  }, true);
+
+  // ---------- кнопки ----------
+  document.getElementById("btnSend").addEventListener("click", function () { setState("tx"); });
+  document.getElementById("btnStop").addEventListener("click", function () { setState("idle"); });
+  document.getElementById("btnToRx").addEventListener("click", function () { setState("rx"); });
+  document.getElementById("btnFull").addEventListener("click", function () {
+    var fs = document.body.classList.toggle("fullscreen");
+    this.textContent = fs ? "Оконный режим" : "Во весь экран";
+  });
+
+  // демо-переключатели
+  document.getElementById("stIdle").addEventListener("click", function () { setState("idle"); });
+  document.getElementById("stTx").addEventListener("click", function () { setState("tx"); });
+  document.getElementById("stRx").addEventListener("click", function () { setState("rx"); });
+
+  render();
+})();
+</script>
+</body>
+</html>
