@@ -9,6 +9,7 @@ import random
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 
 import sys
 from pathlib import Path
@@ -17,6 +18,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from protocol import archive, frames as fr
 from laptop import kbd_tx as sd
+
+
+@contextmanager
+def patched(**kw):
+    """Временно подменить константы модуля kbd_tx (тайминги в тестах)."""
+    old = {k: getattr(sd, k) for k in kw}
+    for k, v in kw.items():
+        setattr(sd, k, v)
+    try:
+        yield
+    finally:
+        for k, v in old.items():
+            setattr(sd, k, v)
 
 _REAL_WINDOW, _REAL_VISION = sd.window, sd.vision
 
@@ -139,6 +153,46 @@ class FakeStand:
                 self.progress = 1.0 if not self.fail_finalize else None
 
 
+class DropFirstHeaderStand(FakeStand):
+    """Первый заголовок потерян (гонка фокуса): приёмник его не видит."""
+
+    def __init__(self):
+        super().__init__()
+        self._dropped = False
+
+    def feed(self, line):
+        parsed = fr.decode_line(line)
+        if parsed and parsed[1] == fr.KIND_HEADER and not self._dropped:
+            self._dropped = True
+            return
+        super().feed(line)
+
+
+class DropAllHeadersStand(FakeStand):
+    """Заголовок не доходит никогда — проверяем предел попыток."""
+
+    def feed(self, line):
+        parsed = fr.decode_line(line)
+        if parsed and parsed[1] == fr.KIND_HEADER:
+            return
+        super().feed(line)
+
+
+class DropFirstDataStand(FakeStand):
+    """Первый кадр данных потерян (потеря символов / переполнение)."""
+
+    def __init__(self):
+        super().__init__()
+        self._dropped = False
+
+    def feed(self, line):
+        parsed = fr.decode_line(line)
+        if parsed and parsed[1] == fr.KIND_DATA and not self._dropped:
+            self._dropped = True
+            return
+        super().feed(line)
+
+
 def wait_until(pred, timeout=5.0, step=0.01):
     end = time.time() + timeout
     while time.time() < end:
@@ -149,12 +203,16 @@ def wait_until(pred, timeout=5.0, step=0.01):
 
 
 def expected_text(files):
-    """(набираемый текст без «финиша», архив, строка кадра «финиш»)."""
+    """(набираемый текст без «финиша», архив, строка кадра «финиш»).
+
+    Каждая строка протокола идёт с явной границей — пустой строкой (Enter)
+    перед ней; перед заголовком — две пустые строки (Enter-Enter)."""
     zb = archive.build_zip(files)
     frames = fr.build_frames(zb, archive.sha256_bytes(zb))
     lines = [fr.encode_frame(s, k, p) for (s, k, p) in frames]
     finish = fr.encode_frame(frames[-1][0] + 1, fr.KIND_FINISH, b"")
-    return "".join(line + "\n" for line in lines), zb, finish
+    text = "\n\n" + lines[0] + "\n" + "".join("\n" + ln + "\n" for ln in lines[1:])
+    return text, zb, finish
 
 
 def typed_data_seqs(stand):
@@ -171,7 +229,7 @@ class TestSenderOnStand(unittest.TestCase):
     def setUp(self):
         self.files = [("a.bin", random.Random(1).randbytes(8600))]   # с манифестом ≈ 8,9 КБ — 3 кадра
         self.want, self.zb, self.finish_line = expected_text(self.files)
-        self.want_closed = self.want + self.finish_line + "\n"   # передача с закрытием лица
+        self.want_closed = self.want + "\n" + self.finish_line + "\n"   # передача с закрытием лица
         self.senders = []
 
     def tearDown(self):
@@ -216,12 +274,15 @@ class TestSenderOnStand(unittest.TestCase):
         self.assertEqual(st["total_frames"], 5)
         self.assertEqual(st["note"], "")                     # свежая передача — без докачки
         self.assertEqual("".join(stand.typed), self.want_closed)
-        # якорь (снимок) → заголовок → снимок (статус «приём») → снимок
-        # (перепривязка якоря после заголовка — лицо ПК сменилось) → кадры ×3 →
-        # конец → «финиш» + два пустых чтения (лицо приёма убрано)
+        # якорь (снимок) → заголовок (2 пустые строки + строка) → снимок (статус
+        # «приём») → снимок (перепривязка якоря после заголовка — лицо ПК
+        # сменилось) → кадры ×3 (граница + строка + снимок) → конец → «финиш»
+        # + два пустых чтения (лицо приёма убрано)
         self.assertEqual([k for (k, _) in stand.events],
-                         ["capture", "type", "capture", "capture"] + ["type", "capture"] * 3
-                         + ["type", "capture"] + ["type", "capture", "capture"])
+                         ["capture", "type", "type", "type", "capture", "capture"]
+                         + ["type", "type", "capture"] * 3
+                         + ["type", "type", "capture"]
+                         + ["type", "type", "capture", "capture"])
         self.assertEqual(stand.clicks, 1)
         self.assertEqual(stand.status, "idle")               # приёмник вернулся в ожидание
 
@@ -341,7 +402,9 @@ class TestSenderOnStand(unittest.TestCase):
         self.assertEqual(len(self._end_lines(stand)), 3)
         # данные набраны один раз, повторялся только короткий кадр «конец»
         end_line = self._end_lines(stand)[0]
-        self.assertEqual("".join(stand.typed), self.want + (end_line + "\n") * 2 + self.finish_line + "\n")
+        self.assertEqual("".join(stand.typed),
+                         self.want + ("\n" + end_line + "\n") * 2
+                         + "\n" + self.finish_line + "\n")
 
     def test_end_frame_gives_up_after_retries(self):
         stand, st = self._run_with_end_drop(drop_end=99)
@@ -356,8 +419,78 @@ class TestSenderOnStand(unittest.TestCase):
         s = self._start(stand)
         st = self._wait(s, "error")
         self.assertIn("ошибке", st["message"], st)
-        self.assertEqual("".join(stand.typed), self.want + self.finish_line + "\n")  # «финиш» отправлен
+        self.assertEqual("".join(stand.typed),
+                         self.want + "\n" + self.finish_line + "\n")  # «финиш» отправлен
         self.assertEqual(stand.status, "idle")             # лицо приёма не зависло
+
+    def test_header_is_retried_with_fresh_click(self):
+        stand = DropFirstHeaderStand()      # первый заголовок потерян (фокус ещё не дошёл)
+        with patched(HEADER_TIMEOUT_S=0.2, DRAIN_QUIET_S=0.02, DRAIN_MAX_S=0.5,
+                     _AFTER_CLICK_S=0.01):
+            s = self._start(stand)
+            st = self._wait(s, "done")
+        self.assertEqual(st["status"], "done", st)
+        header_line = fr.encode_frame(*fr.build_frames(self.zb, archive.sha256_bytes(self.zb))[0])
+        header_block = "\n\n" + header_line + "\n"
+        body = self.want[len(header_block):] + "\n" + self.finish_line + "\n"
+        # заголовок напечатан дважды (дубль приёмнику безвреден), дальше — как обычно
+        self.assertEqual("".join(stand.typed), header_block + header_block + body)
+        self.assertEqual(stand.clicks, 2)                  # повтор заново кликнул якорь
+
+    def test_header_gives_up_after_attempts(self):
+        stand = DropAllHeadersStand()
+        with patched(HEADER_TIMEOUT_S=0.15, DRAIN_QUIET_S=0.02, DRAIN_MAX_S=0.3,
+                     _AFTER_CLICK_S=0.01):
+            s = self._start(stand)
+            st = self._wait(s, "error")
+        self.assertIn("не ответил на заголовок", st["message"], st)
+        headers = [ln for ln in "".join(stand.typed).split("\n")
+                   if (fr.decode_line(ln) or (0, -1))[1] == fr.KIND_HEADER]
+        self.assertEqual(len(headers), sd.HEADER_ATTEMPTS)
+        self.assertEqual(stand.clicks, sd.HEADER_ATTEMPTS)
+
+    def test_frame_retry_drains_and_slows_pace(self):
+        files = [("one.bin", random.Random(21).randbytes(1100))]   # один кадр данных
+        stand = DropFirstDataStand()
+        with patched(FRAME_TIMEOUT_S=0.2, DRAIN_QUIET_S=0.02, DRAIN_MAX_S=0.5,
+                     _AFTER_CLICK_S=0.01, PACE_MIN_S=0.0002):
+            s = self._start(stand, files)
+            st = self._wait(s, "done")
+        self.assertEqual(st["status"], "done", st)
+        self.assertEqual(typed_data_seqs(stand), [1, 1])   # кадр напечатан повторно
+        self.assertGreater(s._pace, 0.0)                   # пейсер замедлил темп
+        self.assertEqual(st["delay"], round(s._pace, 6))   # применяемый темп виден в состоянии
+        self.assertEqual(stand.clicks, 2)                  # повтор заново кликнул якорь
+
+    def test_pacer_learns_and_resets(self):
+        s = sd.Sender()
+        s._req_delay, s._pace = 0.0005, 0.0005
+        s._slow_down()
+        self.assertEqual(s._pace, 0.001)                   # шаг вниз, не ниже PACE_MIN_S
+        self.assertEqual(s._initial_pace(0.0005), 0.001)   # помнит подбор для того же delay
+        self.assertEqual(s._initial_pace(0.002), 0.002)    # другой delay — сброс
+        s._pace = 0.001
+        s._note_pacing(chars=1000, typing_s=0.9, latency_s=2.5)   # очередь копится — тормозим
+        self.assertGreater(s._pace, 0.001)
+        # обычный оверхед SendInput (0.9 с на 1000 симв. при 0.001) — не повод тормозить
+        s._req_delay = 0.001
+        s._pace = 0.001
+        s._note_pacing(chars=1000, typing_s=0.9, latency_s=0.3)
+        self.assertEqual(s._pace, 0.001)
+        # набор тормозил (2 с на 1000 симв. при 0.001): новый темп — фактическое
+        # время на символ за вычетом накладных (2 − 0.3 = 1.7 мс)
+        s._note_pacing(chars=1000, typing_s=2.0, latency_s=0.3)
+        self.assertAlmostEqual(s._pace, 0.0017, places=4)
+        # чистый кадр — шаг обратно к пользовательскому темпу (потолок)
+        s._req_delay = 0.0005
+        s._pace = 0.002
+        s._note_pacing(chars=1000, typing_s=2.2, latency_s=0.2)
+        self.assertAlmostEqual(s._pace, 0.0016, places=4)
+        # терпение на подтверждение растёт, когда набор тормозил
+        s._pace = 0.0005
+        self.assertEqual(s._frame_timeout(chars=4000, typing_s=2.1), sd.FRAME_TIMEOUT_S)
+        self.assertGreaterEqual(s._frame_timeout(chars=4000, typing_s=9.0),
+                                sd.FRAME_TIMEOUT_S * 2)
 
 
 if __name__ == "__main__":

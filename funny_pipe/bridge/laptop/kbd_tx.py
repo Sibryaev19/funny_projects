@@ -47,6 +47,24 @@ FINISH_TIMEOUT_S = 2.5    # сколько ждать возврата лица 
 FINISH_MAX_S = 20.0       # предохранитель: файлы уже на месте, лицо подлечит следующий заголовок
 FINISH_READS = 2          # подряд пустых чтений (нет бара/чипа) = лицо приёма убрано
 
+# Единый закон доставки: строка → подтверждение с экрана; нет — слив очереди,
+# свежие координаты + клик, повтор. Плюс пейсер (темп только медленнее delay).
+POLL_S = 0.12             # период чтения экрана в ожидании подтверждения
+SERVICE_DELAY_S = 0.001   # служебные кадры (заголовок/конец/финиш) не быстрее этого темпа
+HEADER_ATTEMPTS = 3       # попыток заголовка (повтор закрывает гонку фокуса/потерю символов)
+HEADER_TIMEOUT_S = 3.0    # ожидание статуса «приём» после одной попытки заголовка
+FRAME_ATTEMPTS = 3        # попыток кадра данных (как было: первые две — повторы)
+FRAME_TIMEOUT_S = 6.0     # ожидание подтверждения кадра данных
+FRAME_PATIENCE = 4.0      # во сколько раз дольше ждать, если набор шёл медленнее заданного темпа
+PACE_FACTOR = 1.5         # шаг замедления темпа при сбое/отставании
+PACE_MIN_S = 0.001        # медленнее этого шаг замедления не делает
+PACE_MAX_S = 0.01         # предел замедления
+PACE_RECOVER = 1.25       # шаг возврата темпа к пользовательскому после чистых кадров
+OVERHEAD_S = 0.0003       # оценка накладных SendInput на символ (без sleep)
+LATENCY_LAG_S = 2.0       # подтверждение позже max(этого, времени набора) = очередь копится
+DRAIN_QUIET_S = 0.5       # экран не меняется столько секунд — очередь набора слита
+DRAIN_MAX_S = 8.0         # дольше слива очереди не ждём
+
 
 class SendError(Exception):
     pass
@@ -76,6 +94,10 @@ class Sender:
         self._pause_total = 0.0      # сколько секунд передача простояла на паузах
         self._need_click = False     # после паузы — снова кликнуть по якорю
         self._anchor = None          # (hwnd, x, y)
+        self._req_delay = None       # пользовательский темп из настроек
+        self._pace = None            # применяемый темп (пейсер: только медленнее delay)
+        self._learned_for = None     # delay, для которого пейсер уже подобрал темп
+        self._learned_pace = None    # подобранный темп (помнится в пределах процесса)
         self.state = _idle_state()
 
     def get_state(self):
@@ -104,8 +126,11 @@ class Sender:
             self._pause_total = 0.0
             self._need_click = False
             self._anchor = None
+            self._req_delay = float(delay)
+            self._pace = self._initial_pace(self._req_delay)
+            self.state["delay"] = round(self._pace, 6)   # применяемый темп — в сведениях
             self._thread = threading.Thread(
-                target=self._run, args=(list(files), window_title, float(delay)), daemon=True
+                target=self._run, args=(list(files), window_title), daemon=True
             )
             self._thread.start()
             threading.Thread(target=self._esc_watch, args=(self._thread,), daemon=True).start()
@@ -196,6 +221,126 @@ class Sender:
         window.click_at(self._anchor[1], self._anchor[2])
         time.sleep(_AFTER_CLICK_S)
 
+    # ---------- единый закон доставки + пейсер ----------
+
+    def _initial_pace(self, delay):
+        """Стартовый темп: пользовательский; если для этого же delay пейсер уже
+        подбирал медленный — продолжаем с него (смена delay сбрасывает подбор)."""
+        if self._learned_for == delay and self._learned_pace:
+            return max(delay, self._learned_pace)
+        return delay
+
+    def _set_pace(self, pace):
+        """Запомнить применяемый темп (только медленнее пользовательского delay);
+        подобранное помнится для этого delay в пределах процесса."""
+        self._pace = min(PACE_MAX_S, max(pace, self._req_delay or 0.0))
+        self._learned_for = self._req_delay
+        self._learned_pace = self._pace
+        self._set(delay=round(self._pace, 6))   # применяемый темп виден в сведениях
+
+    def _slow_down(self):
+        """Пейсер: шаг назад по темпу (только медленнее пользовательского delay)."""
+        cur = self._pace if self._pace is not None else (self._req_delay or PACE_MIN_S)
+        self._set_pace(max(cur * PACE_FACTOR, PACE_MIN_S))
+
+    def _typing_throttled(self, chars, typing_s):
+        """Набор шёл заметно медленнее, чем даёт выбранный темп + обычные
+        накладные SendInput на символ: очередь ввода/канал не успевают
+        (это не просто оверхед — иначе замедлялись бы зря)."""
+        pace = self._pace or 0.0
+        limit = max(0.5, chars * (pace * 1.4 + OVERHEAD_S))
+        return typing_s > limit
+
+    def _note_pacing(self, chars, typing_s, latency_s):
+        """Обратная связь по факту набора:
+        - набор тормозил (очередь/канал не успевают): принять фактическое время
+          на символ (за вычетом накладных) как новый темп — не заливать очередь;
+        - подтверждение пришло позже набора (latency > max(LATENCY_LAG_S,
+          typing_s)) — тот же признак очереди, шаг вниз;
+        - кадр прошёл чисто (без торможения и задержки) — шаг обратно к
+          пользовательскому темпу (он остаётся потолком скорости)."""
+        pace = self._pace or 0.0
+        eff = typing_s / max(1, chars)
+        if self._typing_throttled(chars, typing_s):
+            self._set_pace(max(pace, eff - OVERHEAD_S))
+        elif latency_s > max(LATENCY_LAG_S, typing_s):
+            self._slow_down()
+        elif self._req_delay is not None and pace > self._req_delay:
+            self._set_pace(max(self._req_delay, pace / PACE_RECOVER))
+
+    def _frame_timeout(self, chars, typing_s):
+        """Терпение на подтверждение кадра: если набор шёл медленнее заданного
+        темпа, очередь ввода ещё разбирается — ждём пропорционально дольше,
+        а не перепечатываем кадр в непустую очередь."""
+        if self._typing_throttled(chars, typing_s):
+            return max(FRAME_TIMEOUT_S, typing_s * FRAME_PATIENCE)
+        return FRAME_TIMEOUT_S
+
+    def _drain(self, hwnd, rect):
+        """Ждёт, пока состояние на экране перестанет меняться: очередь набора
+        (символы, которые браузер ещё не обработал) слита — можно повторять."""
+        deadline = self._clock() + DRAIN_MAX_S
+        last = None
+        since = self._clock()
+        while self._clock() < deadline:
+            st, prog = self._read(hwnd, rect)
+            key = (st, None if prog is None else round(prog, 4))
+            if key != last:
+                last, since = key, self._clock()
+            elif self._clock() - since >= DRAIN_QUIET_S:
+                return
+            time.sleep(POLL_S)
+
+    def _send_line(self, line, delay, blanks=1):
+        """Строка протокола с явной границей: пустая строка (Enter) перед ней
+        закрывает любой недошедший хвост — потерянный Enter, остаток в очереди
+        ввода. Заголовок — blanks=2 (Enter-Enter, как договорились)."""
+        for _ in range(blanks):
+            window.type_line("", delay, self._gate)
+        window.type_line(line, delay, self._gate)
+
+    def _refocus_click(self, hwnd, rect):
+        """Перед повтором: заново найти точку фокуса на свежем снимке и
+        кликнуть (координаты не остаются от прошлой попытки — гонка фокуса/
+        смена лица)."""
+        img = self._capture(hwnd, rect)
+        if img is None:
+            raise SendError("Не удалось получить кадр окна-цели")
+        self._anchor = (hwnd, *self._focus_point(img, rect))
+        if not self._show_anchor(wait=0.25):
+            raise SendError("Окно-цель перекрыто другим окном — откройте его поверх и повторите")
+        self._click_anchor()
+
+    def _until_confirmed(self, hwnd, rect, line, delay, confirm, attempts=1,
+                         blanks=1, on_retry=None, on_type=None):
+        """Единый закон доставки для всех фаз: набрать строку → подтверждение с
+        экрана; нет — слив очереди, проверка «вдруг доехало», свежие координаты
+        + клик, повтор (до attempts раз).
+        confirm(typing_s, timeout_s=None) -> (ok, status); timeout_s=0 — одна
+        быстрая проверка; status == "error" — не повторяем.
+        Возвращает (ok, status, typing_s, latency_s) последней попытки."""
+        ok, status, typing_s, latency_s = False, None, 0.0, 0.0
+        for attempt in range(1, attempts + 1):
+            if attempt > 1:
+                if on_retry:
+                    on_retry(attempt)
+                self._drain(hwnd, rect)
+                ok, status = confirm(0.0, 0.0)      # прошлая попытка могла доехать
+                if ok or status == "error":
+                    break
+                self._refocus_click(hwnd, rect)
+            t0 = self._clock()
+            self._send_line(line, delay, blanks)
+            if on_type:
+                on_type()
+            t1 = self._clock()
+            typing_s = t1 - t0
+            ok, status = confirm(typing_s)
+            latency_s = self._clock() - t1
+            if ok or status == "error":
+                break
+        return ok, status, typing_s, latency_s
+
     @staticmethod
     def _point_to_screen(point, rect, img):
         """Координаты точки на снимке (px снимка) -> экранные координаты."""
@@ -241,9 +386,9 @@ class Sender:
                 ((anchor[0] + anchor[2]) // 2, (anchor[1] + anchor[3]) // 2), rect, img
             ))
 
-    def _run(self, files, window_title, delay):
+    def _run(self, files, window_title):
         try:
-            self._do_transfer(files, window_title, delay)
+            self._do_transfer(files, window_title)
         except _Stopped:
             self._set(
                 status=STATUS_STOPPED, stage="stopped",
@@ -280,7 +425,7 @@ class Sender:
                 return True, st
             if self._clock() >= deadline:
                 return False, st
-            time.sleep(0.12)
+            time.sleep(POLL_S)
 
     def _wait_status(self, hwnd, rect, want, timeout):
         """Ждёт один из статусов чипа; возвращает последний увиденный статус."""
@@ -292,7 +437,7 @@ class Sender:
                 self._set(screen_progress=round(prog, 4), screen_status=st)
             if st in want or self._clock() >= deadline:
                 return st
-            time.sleep(0.12)
+            time.sleep(POLL_S)
 
     def _wait_receiving(self, hwnd, rect, timeout=4.0):
         """Ждёт статус «приём»; ненулевой бар подтверждается вторым таким же чтением:
@@ -315,12 +460,12 @@ class Sender:
             prev = prog if st == "receiving" else None
             if self._clock() >= deadline:
                 break
-            time.sleep(0.12)
+            time.sleep(POLL_S)
         return st, prog
 
     # ---------- основной сценарий ----------
 
-    def _do_transfer(self, files, window_title, delay):
+    def _do_transfer(self, files, window_title):
         self._set(message="Упаковка zip…")
         self._gate()
         zip_bytes = archive.build_zip(files)
@@ -350,17 +495,33 @@ class Sender:
             raise SendError("Окно-цель перекрыто другим окном — откройте его поверх и повторите")
         self._click_anchor()
 
-        # заголовок
+        # заголовок: попытка = Enter-Enter + строка; не увидели «приём» — слив
+        # очереди, свежий клик по якорю/картинке и повтор (гонка фокуса,
+        # потерянные символы и хвост прошлой передачи лечатся повтором)
         self._set(message="Отправка заголовка…")
         seq0, kind0, payload0 = frames_list[0]
-        window.type_line(fr.encode_frame(seq0, kind0, payload0), delay, self._gate)
-        time.sleep(0.2)
-        st, prog = self._wait_receiving(hwnd, rect)
-        if st != "receiving":
+        header_line = fr.encode_frame(seq0, kind0, payload0)
+        service_delay = max(self._pace, SERVICE_DELAY_S)
+        hdr = {"st": None, "prog": None}
+
+        def _confirm_header(typing_s=0.0, timeout_s=None):
+            st, prog = self._wait_receiving(
+                hwnd, rect, timeout=HEADER_TIMEOUT_S if timeout_s is None else timeout_s)
+            hdr["st"], hdr["prog"] = st, prog
+            if st == "receiving":
+                self._set(screen_status=st, screen_progress=round(prog or 0.0, 4))
+            return st == "receiving", st
+
+        ok, st, _, _ = self._until_confirmed(
+            hwnd, rect, header_line, service_delay, _confirm_header,
+            attempts=HEADER_ATTEMPTS, blanks=2,
+            on_retry=lambda n: self._set(
+                message=f"Повтор заголовка ({n - 1}/{HEADER_ATTEMPTS - 1})…"))
+        if not ok:
             if st == "error":
                 raise SendError("Приёмник сообщил об ошибке")
             raise SendError("Приёмник не ответил на заголовок (нет статуса «приём»)")
-        self._set(screen_status=st, screen_progress=round(prog or 0.0, 4))
+        prog = hdr["prog"]
         self._retarget_anchor(hwnd, rect)
 
         # докачка: оценка уже принятых байт по прогресс-бару (с запасом вниз).
@@ -376,25 +537,35 @@ class Sender:
         self._set(note=note)
         tol = max(1, int(math.ceil(total / 240.0 * 1.25)))
 
-        # кадр за кадром: после каждого — подтверждение по бару, при таймауте — повтор
+        # кадр за кадром: подтверждение по бару; при таймауте — слив очереди,
+        # замедление (пейсер), свежий клик и повтор
         i = start_frame
         while i < num_data:
-            retries = 0
             frame_end_bytes = min((i + 1) * fr.FRAME_PAYLOAD, total)
-            while True:
-                self._set(message=f"Отправка: кадр {i + 1}/{len(frames_list)}")
-                seq, kind, payload = frames_list[i + 1]
-                window.type_line(fr.encode_frame(seq, kind, payload), delay, self._gate)
-                self._set(sent_frames=i + 1, sent_bytes=frame_end_bytes)
-                ok, st = self._wait_progress(hwnd, rect, total, frame_end_bytes - tol, timeout=6.0)
-                if ok:
-                    break
+            seq, kind, payload = frames_list[i + 1]
+            frame_line = fr.encode_frame(seq, kind, payload)
+            frame_chars = len(frame_line) + 1       # + Enter-граница
+            self._set(message=f"Отправка: кадр {i + 1}/{len(frames_list)}")
+
+            def _confirm_frame(typing_s=0.0, timeout_s=None):
+                if timeout_s is None:
+                    timeout_s = self._frame_timeout(frame_chars, typing_s)
+                return self._wait_progress(hwnd, rect, total, frame_end_bytes - tol,
+                                           timeout=timeout_s)
+
+            def _on_frame_retry(n):
+                self._slow_down()
+                self._set(message=f"Повтор кадра {i + 1}…")
+
+            ok, st, typing_s, latency_s = self._until_confirmed(
+                hwnd, rect, frame_line, self._pace, _confirm_frame,
+                attempts=FRAME_ATTEMPTS, on_retry=_on_frame_retry,
+                on_type=lambda: self._set(sent_frames=i + 1, sent_bytes=frame_end_bytes))
+            if not ok:
                 if st == "error":
                     raise SendError("Приёмник сообщил об ошибке")
-                retries += 1
-                if retries >= 3:
-                    raise SendError(f"Кадр {i + 1} не подтверждён: прогресс не растёт")
-                self._set(message=f"Повтор кадра {i + 1}…")
+                raise SendError(f"Кадр {i + 1} не подтверждён: прогресс не растёт")
+            self._note_pacing(frame_chars, typing_s, latency_s)
             i += 1
 
         # конец передачи → проверка sha256 и распаковка на приёмнике. Кадр «конец» короткий
@@ -403,27 +574,35 @@ class Sender:
         seq_end, kind_end, payload_end = frames_list[-1]
         line_end = fr.encode_frame(seq_end, kind_end, payload_end)
         line_finish = fr.encode_frame(seq_end + 1, fr.KIND_FINISH, b"")
-        for attempt in range(END_RETRIES + 1):
-            window.type_line(line_end, delay, self._gate)
-            st = self._wait_status(hwnd, rect, ("done", "error"), timeout=END_TIMEOUT_S)
-            if st == "done":
-                self._set(
-                    sent_frames=len(frames_list), sent_bytes=total,
-                    screen_progress=1.0, screen_status=st,
-                    message="Готово: жду, пока приёмник уберёт лицо приёма…",
-                )
-                self._close_receive_face(hwnd, rect, line_finish, delay)
-                self._set(
-                    status=STATUS_DONE, stage="done",
-                    message=f"Готово: {len(files)} файл(ов), {total} Б",
-                )
-                return
-            if st == "error":
-                # приёмник завис с лицом приёма — закрываем, потом сообщаем об ошибке
-                window.type_line(line_finish, delay, self._gate)
-                raise SendError("Приёмник сообщил об ошибке проверки/распаковки")
-            if attempt < END_RETRIES:
-                self._set(message=f"Повтор кадра «конец» ({attempt + 1}/{END_RETRIES})…")
+        service_delay = max(self._pace, SERVICE_DELAY_S)
+
+        def _confirm_end(typing_s=0.0, timeout_s=None):
+            st = self._wait_status(
+                hwnd, rect, ("done", "error"),
+                timeout=END_TIMEOUT_S if timeout_s is None else timeout_s)
+            return st == "done", st
+
+        ok, st, _, _ = self._until_confirmed(
+            hwnd, rect, line_end, service_delay, _confirm_end,
+            attempts=END_RETRIES + 1,
+            on_retry=lambda n: self._set(
+                message=f"Повтор кадра «конец» ({n - 1}/{END_RETRIES})…"))
+        if ok:
+            self._set(
+                sent_frames=len(frames_list), sent_bytes=total,
+                screen_progress=1.0, screen_status=st,
+                message="Готово: жду, пока приёмник уберёт лицо приёма…",
+            )
+            self._close_receive_face(hwnd, rect, line_finish, service_delay)
+            self._set(
+                status=STATUS_DONE, stage="done",
+                message=f"Готово: {len(files)} файл(ов), {total} Б",
+            )
+            return
+        if st == "error":
+            # приёмник завис с лицом приёма — закрываем, потом сообщаем об ошибке
+            self._send_line(line_finish, service_delay)
+            raise SendError("Приёмник сообщил об ошибке проверки/распаковки")
         raise SendError("Приёмник не подтвердил завершение (таймаут)")
 
     def _close_receive_face(self, hwnd, rect, line_finish, delay):
@@ -434,7 +613,7 @@ class Sender:
         зависшее лицо подлечит следующий заголовок."""
         deadline = self._clock() + FINISH_MAX_S
         while True:
-            window.type_line(line_finish, delay, self._gate)
+            self._send_line(line_finish, delay)
             end = self._clock() + FINISH_TIMEOUT_S
             gone = 0
             while self._clock() < end:
@@ -449,6 +628,6 @@ class Sender:
                     return   # «idle» бывает только вне лица приёма: серый чип — до заголовка
                 else:
                     gone = 0
-                time.sleep(0.12)
+                time.sleep(POLL_S)
             if self._clock() >= deadline:
                 return

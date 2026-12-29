@@ -35,6 +35,7 @@ class ReceiverCore:
         self.accepted_bytes = 0
         self.expected_seq = 1
         self._data = bytearray()
+        self._line_buf = ""      # недошедший хвост строки не переживает границу передачи
 
     def _incoming(self) -> Path:
         return self.destination / ".incoming"

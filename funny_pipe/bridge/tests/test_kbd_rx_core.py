@@ -158,6 +158,29 @@ class TestReceiverCore(unittest.TestCase):
             self.assertEqual(extracted_dirs(tmp), [])
             self.assertFalse((Path(tmp) / ".incoming").exists())
 
+    def test_abort_resets_line_buf(self):
+        # «✕ Отменить приём» — граница передачи: недошедший хвост строки не
+        # должен склеиться с заголовком следующей передачи
+        with tempfile.TemporaryDirectory() as tmp:
+            core = ReceiverCore(tmp)
+            _, lines = make_frames(FILES)
+            core.feed("eyJzIjo5")          # хвост прерванной строки
+            core.abort()
+            feed_lines(core, lines)
+            self.assertEqual(core.get_state()["status"], STATUS_DONE)
+
+    def test_leading_blank_line_flushes_tail(self):
+        # правило передатчика: заголовок начинается с Enter-Enter — первая
+        # пустая строка закрывает недошедший хвост как битую строку
+        with tempfile.TemporaryDirectory() as tmp:
+            core = ReceiverCore(tmp)
+            _, lines = make_frames(FILES)
+            core.feed("eyJzIjo5")          # хвост от прерванной строки
+            core.feed("\n" + lines[0] + "\n")   # Enter-граница + заголовок
+            st = core.get_state()
+            self.assertEqual(st["status"], STATUS_RECEIVING, st)
+            self.assertEqual(st["dropped_lines"], 1)   # хвост ушёл как битая строка
+
 
 if __name__ == "__main__":
     unittest.main()

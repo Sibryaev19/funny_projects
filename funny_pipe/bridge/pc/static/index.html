@@ -578,9 +578,13 @@ async function flushRx() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: text })
     });
-    if (r.ok) applyCombinedState(await r.json());
+    if (r.ok) {
+      applyCombinedState(await r.json());
+    } else {
+      rxBuffer = text + rxBuffer;   // сервер не принял батч — вернуть в буфер
+    }
   } catch (err) {
-    /* при обрыве бэкенда просто ждём следующий батч */
+    rxBuffer = text + rxBuffer;     // обрыв бэкенда: батч не потерян, повторим
   } finally {
     rxBusy = false;
   }
