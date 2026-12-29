@@ -5,6 +5,7 @@ import * as input from './input.js';
 import * as state from './state.js';
 import * as render from './render.js';
 import * as ui from './ui.js';
+import * as audio from './audio.js';
 
 let meta = null;
 let ws = null;
@@ -44,6 +45,7 @@ function handleMessage(msg) {
     joinAttempts = 0;
     retryScheduled = false;
     state.initSession(meta, msg.id, msg.cls);
+    audio.resetPersonalTracker();
     render.clearFx();
     ui.enterGame(msg);
     render.resize();
@@ -85,10 +87,17 @@ function handleMessage(msg) {
         case 'leave':
           ui.toast(`${ev.n} покинул игру`);
           break;
+        case 'block_hit':
+          state.hitBlock(ev);
+          break;
+        case 'block_break':
+          state.breakBlock(ev);
+          break;
         default:
           break;
       }
       render.addEventFx(ev, state.cs);
+      audio.playGameEvent(ev, state.cs);
     }
     ui.update(state.cs);
   }
@@ -128,6 +137,7 @@ function attemptJoin(pending) {
 }
 
 function startJoin(name, cls) {
+  audio.unlockAudio();
   joinAttempts = 0;
   attemptJoin({ name, cls });
 }
@@ -139,9 +149,13 @@ function sendInputTick() {
   if (cs.room) {
     const m = input.mouseClient();
     const w = render.screenToWorld(m.x, m.y);
+    // Clamp the aim point to the room so the direction stays valid even when
+    // the cursor leaves the room canvas.
+    const wx = Math.max(0, Math.min(cs.room.w, w.x));
+    const wy = Math.max(0, Math.min(cs.room.h, w.y));
     const sx = cs.pred.x + cs.corr.x;
     const sy = cs.pred.y + cs.corr.y;
-    aim = Math.atan2(w.y - sy, w.x - sx);
+    aim = Math.atan2(wy - sy, wx - sx);
     cs.aimVisual = aim;
   }
   const edges = input.consumeEdges();
@@ -155,8 +169,9 @@ function sendInputTick() {
     ability: edges.ability,
     super: edges.super,
     use: edges.use,
-    swap: edges.swap,
     item: edges.item,
+    slot: edges.slot,
+    cycle: edges.cycle,
   });
 }
 
@@ -172,12 +187,15 @@ function frame(now) {
     state.decayCorrection(dt);
     render.updateFx(dt);
     const interp = state.interpolated(now);
+    audio.trackPersonalPickups(cs);
     render.draw(cs, interp, now, dt);
   }
+  audio.updateMusic(joined ? state.cs : null, dt);
   requestAnimationFrame(frame);
 }
 
 async function boot() {
+  audio.initAudio();
   initBase();
   const canvas = document.getElementById('game');
   try {
@@ -204,6 +222,12 @@ async function boot() {
     },
     onApplyPlayer: (id, vals) => {
       if (ws) send(ws, { t: 'admin', cmd: 'set_player', id, ...vals });
+    },
+    onSetDifficulty: (value) => {
+      if (ws) send(ws, { t: 'admin', cmd: 'set_difficulty', value });
+    },
+    onDropWeapon: (slot) => {
+      if (ws) send(ws, { t: 'drop', slot });
     },
     onExit: () => {
       try { if (ws) ws.close(); } catch (e) { /* ignore */ }

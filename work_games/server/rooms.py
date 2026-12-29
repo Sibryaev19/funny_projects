@@ -29,7 +29,8 @@ def door_tiles_set(room: Room) -> set[tuple[int, int]]:
 def is_solid(room: Room, tx: int, ty: int, locked: bool | None = None) -> bool:
     if tx < 0 or ty < 0 or tx >= room.w or ty >= room.h:
         return True
-    if room.rows[ty][tx] == "1":
+    # '1' wall, '2' destructible arena block, '3' indestructible arena block
+    if room.rows[ty][tx] != "0":
         return True
     if locked is None:
         locked = room.locked
@@ -185,7 +186,75 @@ def _reachable_count(grid: list[list[str]], start: tuple[int, int]) -> int:
     return len(seen)
 
 
-def generate_rows(rng: random.Random, w: int, h: int, door_dirs, cfg: dict) -> list[str]:
+def _apply_arena_blocks(rng: random.Random, grid: list[list[str]], w: int, h: int,
+                        door_dirs, cfg: dict) -> None:
+    """Boss arena: symmetric groups of destructible ('2') and indestructible ('3') blocks."""
+    arena = cfg["world"]["arena_blocks"]
+    protected = _protected_cells(w, h, door_dirs)
+    cx, cy = w // 2, h // 2
+    candidates = [(x, y) for y in range(2, cy) for x in range(2, cx)]
+    if not candidates:
+        return
+
+    def mirrors(x: int, y: int) -> list[tuple[int, int]]:
+        return list({
+            (x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y),
+        })
+
+    def valid_cells(cells: list[tuple[int, int]]) -> bool:
+        for bx, by in cells:
+            if bx < 1 or by < 1 or bx >= w - 1 or by >= h - 1:
+                return False
+            if (bx, by) in protected:
+                return False
+            if grid[by][bx] != "0":
+                return False
+        return True
+
+    def place_groups(count: int, ch: str, allow_walls: bool = False) -> int:
+        placed = 0
+        order = list(candidates)
+        rng.shuffle(order)
+        for x, y in order:
+            if placed >= count:
+                break
+            cells = mirrors(x, y)
+            if allow_walls:
+                ok = True
+                for bx, by in cells:
+                    if bx < 1 or by < 1 or bx >= w - 1 or by >= h - 1:
+                        ok = False
+                        break
+                    if (bx, by) in protected or grid[by][bx] == ch:
+                        ok = False
+                        break
+                if not ok:
+                    continue
+            elif not valid_cells(cells):
+                continue
+            floor_before = sum(row.count("0") for row in grid)
+            old = [grid[by][bx] for bx, by in cells]
+            for bx, by in cells:
+                grid[by][bx] = ch
+            if allow_walls or _reachable_count(grid, (cx, cy)) == floor_before - len(cells):
+                placed += 1
+            else:
+                for (bx, by), prev in zip(cells, old):
+                    grid[by][bx] = prev
+        return placed
+
+    dcount = rng.randint(int(arena["destructible_groups_min"]),
+                         int(arena["destructible_groups_max"]))
+    icount = rng.randint(int(arena["indestructible_groups_min"]),
+                         int(arena["indestructible_groups_max"]))
+    if place_groups(dcount, "2") == 0:
+        place_groups(1, "2", allow_walls=True)
+    if place_groups(icount, "3") == 0:
+        place_groups(1, "3", allow_walls=True)
+
+
+def generate_rows(rng: random.Random, w: int, h: int, door_dirs, cfg: dict,
+                  room_type: str | None = None) -> list[str]:
     world_cfg = cfg["world"]
     mid = (w // 2, h // 2)
     protected = _protected_cells(w, h, door_dirs)
@@ -234,6 +303,8 @@ def generate_rows(rng: random.Random, w: int, h: int, door_dirs, cfg: dict) -> l
             continue
         total_floor = sum(row.count("0") for row in grid)
         if _reachable_count(grid, mid) == total_floor:
+            if room_type == "boss":
+                _apply_arena_blocks(rng, grid, w, h, door_dirs, cfg)
             return ["".join(row) for row in grid]
 
     # Fallback: empty room (guaranteed valid)
@@ -243,6 +314,8 @@ def generate_rows(rng: random.Random, w: int, h: int, door_dirs, cfg: dict) -> l
             grid[y][x] = "0"
     for tx, ty in door_cells:
         grid[ty][tx] = "0"
+    if room_type == "boss":
+        _apply_arena_blocks(rng, grid, w, h, door_dirs, cfg)
     return ["".join(row) for row in grid]
 
 
@@ -302,16 +375,23 @@ def entry_position(room: Room, entered_through: str) -> tuple[float, float]:
 
 
 def random_floor_pos(rng: random.Random, room: Room, avoid: list[tuple[float, float]] | None = None,
-                     min_dist: float = 0.0) -> tuple[float, float]:
-    """Random walkable point, optionally away from a list of points."""
+                     min_dist: float = 0.0, half: float = 0.0, margin: float = 0.0) -> tuple[float, float]:
+    """Random walkable point, optionally away from a list of points.
+
+    `half` + `margin` keep the point clear of walls/obstacles (hitbox half-size
+    plus extra breathing room, e.g. for boss teleports near the arena edge).
+    """
     best: tuple[float, float] | None = None
     best_score = -1.0
+    clearance = float(half) + float(margin)
     door_cells = door_tiles_set(room)
-    for _ in range(80):
-        _d, tx, ty = 0, rng.randrange(1, room.w - 1), rng.randrange(1, room.h - 1)
+    for _ in range(120):
+        tx, ty = rng.randrange(1, room.w - 1), rng.randrange(1, room.h - 1)
         if room.rows[ty][tx] != "0" or (tx, ty) in door_cells:
             continue
         x, y = tx + 0.5, ty + 0.5
+        if clearance > 0.0 and not fits_circle_box(room, x, y, clearance, room.locked):
+            continue
         if avoid:
             dmin = min(math.hypot(x - ax, y - ay) for ax, ay in avoid)
             if dmin >= min_dist:
@@ -323,4 +403,7 @@ def random_floor_pos(rng: random.Random, room: Room, avoid: list[tuple[float, fl
             return x, y
     if best is not None:
         return best
-    return room.w / 2 + 0.5, room.h / 2 + 0.5
+    cx, cy = room.w / 2 + 0.5, room.h / 2 + 0.5
+    if clearance > 0.0:
+        cx, cy = safe_position(room, cx, cy, clearance, room.locked)
+    return cx, cy

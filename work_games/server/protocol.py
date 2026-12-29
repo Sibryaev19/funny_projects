@@ -1,6 +1,7 @@
 """Serialization of server -> client messages."""
 from __future__ import annotations
 
+from .economy import class_energy_cap
 from .entities import Room
 
 
@@ -14,6 +15,9 @@ def meta_payload(cfg: dict) -> dict:
         "items": cfg["items"],
         "enemies": cfg["enemies"],
         "bosses": cfg["bosses"],
+        "upgrades": cfg.get("upgrades", {}),
+        "damage_mods": cfg.get("damage_mods", {}),
+        "unarmed": cfg["unarmed"],
         "elite_colors": cfg["scaling"].get("elite_colors", []),
         "super": {"max": cfg["super"]["max"]},
         "world": {
@@ -24,8 +28,20 @@ def meta_payload(cfg: dict) -> dict:
             "pickup_range": world_cfg["pickup_range"],
             "revive_time": world_cfg["revive_time"],
             "starter_weapon": world_cfg.get("starter_weapon"),
+            "difficulty_max": cfg["scaling"]["difficulty_max"],
         },
     }
+
+
+def _block_entries(world, room: Room) -> list[dict]:
+    max_hp = float(world.cfg["world"]["arena_blocks"]["destructible_hp"])
+    out: list[dict] = []
+    for ty, row in enumerate(room.rows):
+        for tx, ch in enumerate(row):
+            if ch == "2":
+                hp = float(room.block_hp.get(f"{tx},{ty}", max_hp))
+                out.append({"x": tx, "y": ty, "hp": round(hp, 1), "mhp": max_hp})
+    return out
 
 
 def room_message(world, room: Room, transition: dict | None = None) -> dict:
@@ -40,6 +56,7 @@ def room_message(world, room: Room, transition: dict | None = None) -> dict:
         "w": room.w,
         "h": room.h,
         "rows": list(room.rows),
+        "blocks": _block_entries(world, room),
         "doors": list(room.doors.keys()),
         "locked": room.locked,
         "visited": room.visited,
@@ -58,6 +75,7 @@ def _player_entry(p, world) -> dict:
         "y": round(p.y, 3),
         "a": round(p.aim, 3),
         "hp": round(p.hp, 1),
+        "mhp": round(p.max_hp, 1),
         "ar": round(p.armor, 1),
         "dn": 1 if p.downed else 0,
         "rv": round(min(1.0, max(0.0, p.revive_progress)), 2),
@@ -114,6 +132,7 @@ def state_message(world, p) -> dict:
             "amt": pk.amount,
             "w": pk.weapon,
             "it": pk.item,
+            "u": pk.upgrade,
         }
         for pk in room.pickups
         if pk.owner is None or pk.owner == p.id
@@ -137,13 +156,17 @@ def state_message(world, p) -> dict:
     ]
     cls = cfg["classes"][p.cls]
     abil = cfg["abilities"][cls["ability"]]
+    dm = cfg.get("damage_mods") or {}
     you = {
+        "dmg_mods": int(p.damage_mods),
+        "dmg_bonus": round(int(p.damage_mods) * float(dm.get("bonus", 0.0)), 1),
         "coins": p.coins,
         "energy": p.energy,
+        "energy_cap": class_energy_cap(cfg, p.cls),
         "super": round(p.super_charge, 1),
         "abil_cd": round(max(0.0, p.ability_cd), 2),
         "abil_cd_max": float(abil["cooldown"]),
-        "weapons": [p.weapons[0], p.weapons[1]],
+        "weapons": list(p.weapons),
         "slot": p.slot,
         "item": p.item,
         "spd_left": round(max(0.0, p.speed_buff_until - world.time), 2),
@@ -153,7 +176,7 @@ def state_message(world, p) -> dict:
         "dash_vx": round(p.dash_vx, 2),
         "dash_vy": round(p.dash_vy, 2),
         "seq": p.last_seq,
-        "stats": dict(p.profile.get("stats", {})),
+        "stats": dict(p.stats),
     }
     msg = {
         "t": "state",
@@ -163,6 +186,8 @@ def state_message(world, p) -> dict:
         "online": len(world.players),
         "room": p.room_id,
         "locked": room.locked,
+        "difficulty": world.difficulty,
+        "upgrades": dict(world.team_upgrades),
         "players": players,
         "enemies": enemies,
         "bullets": bullets,

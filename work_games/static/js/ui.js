@@ -1,9 +1,11 @@
 // DOM UI: join screen, HUD, right info panel, side menu, admin modal, overlays, toasts.
 import {
   clsInfo, weaponInfo, itemInfo, abilityOf, superOf, superMax,
+  upgradeMaxStacks, difficultyMax, damageModsInfo,
 } from './content.js';
 import { drawClassPreview } from './render.js';
 import { isEditable } from './input.js';
+import { getMusicVolume, setMusicVolume, isMusicEnabled, setMusicEnabled } from './audio.js';
 import {
   ACTIONS, getBinding, setBinding, resetBindings, keyLabel, actionLabel, onChange,
 } from './keybinds.js';
@@ -20,6 +22,7 @@ let adminOrderKey = '';
 let menuClassKey = '';
 let statsKey = '';
 let gearKey = '';
+let teamKey = '';
 let capturingAction = null;
 let keybindsBuilt = false;
 
@@ -83,6 +86,25 @@ function renderKeybinds() {
   }
 }
 
+function adjustDifficulty(delta) {
+  const cur = lastCs && lastCs.latest ? Number(lastCs.latest.difficulty) || 0 : 0;
+  const max = difficultyMax();
+  const value = Math.max(0, Math.min(max, cur + delta));
+  if (value === cur) return;
+  if (handlers.onSetDifficulty) handlers.onSetDifficulty(value);
+}
+
+function energyCostFor(w, upgrades) {
+  if (!w) return 0;
+  if (w.kind === 'melee') return 0;
+  const base = Number(w.energy_cost) || 0;
+  if (base <= 0) return 0;
+  const up = meta && meta.upgrades && meta.upgrades.energy;
+  const val = Number((up && up.value) || 1);
+  const stacks = Number((upgrades && upgrades.energy) || 0);
+  return Math.max(1, base - Math.round(stacks * val));
+}
+
 function refreshHints() {
   const box = $('side-hints');
   if (!box) return;
@@ -93,7 +115,8 @@ function refreshHints() {
     <div>${K('ability')} / <span class="key">ПКМ</span> — способность</div>
     <div>${K('super')} — супер-способность</div>
     <div>${K('use')} — подобрать / открыть / купить</div>
-    <div>${K('swap')} — сменить оружие, ${K('item')} — предмет</div>
+    <div><span class="key">1</span> <span class="key">2</span> <span class="key">3</span> / <span class="key">колесо</span> — выбор оружия</div>
+    <div>${K('item')} — предмет; перетащите оружие в панель — выбросить</div>
     <div><span class="key">Tab</span> — меню</div>
   `;
 }
@@ -103,6 +126,8 @@ function updateKeyLabels() {
     el.textContent = keyLabel(getBinding(el.dataset.bind));
   });
   refreshHints();
+  gearKey = '';
+  if (lastCs && lastCs.latest) renderGear(lastCs.latest.you || {});
   if (menuOpen) renderKeybinds();
 }
 
@@ -136,6 +161,105 @@ function handleCaptureKey(e) {
   return true;
 }
 
+let draggingSlot = null;
+let dragSourceEl = null;
+
+function clearDragUi() {
+  draggingSlot = null;
+  dragSourceEl = null;
+  document.body.classList.remove('weapon-dragging');
+  const hint = $('drag-hint');
+  if (hint) hint.classList.add('hidden');
+}
+
+function dropTargetOk(target) {
+  if (!target || !target.closest) return false;
+  if (target.closest('#join-screen, #players-modal, #disconnect-overlay, #defeat-overlay')) return false;
+  if (target.closest('#hud-slots')) return false;
+  const card = target.closest('[data-weapon-slot]');
+  if (card && card === dragSourceEl) return false;
+  return !!target.closest('#side-panel, #side-menu, #game-area');
+}
+
+function setupWeaponDrag() {
+  document.addEventListener('dragstart', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest('[data-weapon-slot]') : null;
+    if (!el) return;
+    const slot = Number(el.dataset.weaponSlot);
+    const you = lastCs && lastCs.latest && lastCs.latest.you;
+    if (!you || !you.weapons || you.weapons[slot] == null) {
+      e.preventDefault();
+      return;
+    }
+    draggingSlot = slot;
+    dragSourceEl = el;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', String(slot)); } catch (err) { /* ignore */ }
+    }
+    document.body.classList.add('weapon-dragging');
+    const hint = $('drag-hint');
+    if (hint) hint.classList.remove('hidden');
+  });
+  document.addEventListener('dragend', clearDragUi);
+  document.addEventListener('dragover', (e) => {
+    if (draggingSlot === null) return;
+    if (!dropTargetOk(e.target)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  });
+  document.addEventListener('drop', (e) => {
+    if (draggingSlot === null) return;
+    if (!dropTargetOk(e.target)) {
+      clearDragUi();
+      return;
+    }
+    e.preventDefault();
+    const slot = draggingSlot;
+    clearDragUi();
+    if (handlers.onDropWeapon) handlers.onDropWeapon(slot);
+  });
+}
+
+function syncMusicUi() {
+  const enabled = isMusicEnabled();
+  const pct = Math.round(getMusicVolume() * 100);
+  for (const id of ['music-toggle', 'join-music-toggle']) {
+    const el = $(id);
+    if (el) el.textContent = enabled ? 'Музыка: вкл' : 'Музыка: выкл';
+  }
+  for (const id of ['music-volume', 'join-music-volume']) {
+    const el = $(id);
+    if (el && document.activeElement !== el) el.value = String(pct);
+  }
+  for (const id of ['music-volume-val', 'join-music-volume-val']) {
+    const el = $(id);
+    if (el) el.textContent = `${pct}%`;
+  }
+}
+
+function setupMusicControls() {
+  for (const id of ['music-toggle', 'join-music-toggle']) {
+    const btn = $(id);
+    if (!btn) continue;
+    btn.addEventListener('click', () => {
+      const next = !isMusicEnabled();
+      setMusicEnabled(next);
+      if (next && getMusicVolume() <= 0) setMusicVolume(0.7);
+      syncMusicUi();
+    });
+  }
+  for (const id of ['music-volume', 'join-music-volume']) {
+    const slider = $(id);
+    if (!slider) continue;
+    slider.addEventListener('input', () => {
+      setMusicVolume(Number(slider.value) / 100);
+      syncMusicUi();
+    });
+  }
+  syncMusicUi();
+}
+
 export function init(metaArg, h) {
   meta = metaArg;
   handlers = h || {};
@@ -165,6 +289,8 @@ export function init(metaArg, h) {
     drawClassPreview(cv, key);
   }
 
+  setupMusicControls();
+
   // ---- join ----
   $('join-btn').addEventListener('click', submitJoin);
   $('nick-input').addEventListener('keydown', (e) => {
@@ -179,6 +305,8 @@ export function init(metaArg, h) {
   });
   $('players-btn').addEventListener('click', openPlayersModal);
   $('players-close').addEventListener('click', closePlayersModal);
+  $('difficulty-dec').addEventListener('click', () => adjustDifficulty(-1));
+  $('difficulty-inc').addEventListener('click', () => adjustDifficulty(1));
   $('defeat-restart-btn').addEventListener('click', () => {
     if (handlers.onRestart) handlers.onRestart();
   });
@@ -195,6 +323,8 @@ export function init(metaArg, h) {
     updateKeyLabels();
     renderKeybinds();
   });
+
+  setupWeaponDrag();
 
   window.addEventListener('keydown', (e) => {
     if (capturingAction) {
@@ -269,6 +399,7 @@ export function enterGame(hello) {
   menuClassKey = '';
   statsKey = '';
   gearKey = '';
+  teamKey = '';
   capturingAction = null;
   toggleMenu(false);
   closePlayersModal();
@@ -320,7 +451,7 @@ function updateClassInfo(clsKey) {
   const su = superOf(clsKey) || {};
   $('side-class').innerHTML = `
     <b>${escapeHtml(c.name)}</b>
-    <div class="muted" style="margin:3px 0 5px">HP ${c.hp} · Броня ${c.armor} · Скорость ${c.speed}</div>
+    <div class="muted" style="margin:3px 0 5px">HP ${c.hp} · Броня ${c.armor} · Энергия ${c.energy_cap ?? '—'} · Скорость ${c.speed}</div>
     <div>${escapeHtml(c.desc)}</div>
   `;
   $('side-ability').innerHTML = `<b>${escapeHtml(ab.name || '')}:</b> ${escapeHtml(ab.desc || '')}`;
@@ -341,21 +472,34 @@ function renderStats(stats) {
 }
 
 function renderGear(you) {
-  const weapons = you.weapons || [null, null];
-  const key = `${weapons[0]}|${weapons[1]}|${you.slot}|${you.item}`;
+  const weapons = you.weapons || [null, null, null];
+  const upgrades = (lastCs && lastCs.latest && lastCs.latest.upgrades) || {};
+  const itemKeyLabel = keyLabel(getBinding('item'));
+  const unarmed = weapons.every((x) => x == null);
+  const dmgMods = Number(you.dmg_mods) || 0;
+  const dmgBonus = Number(you.dmg_bonus) || 0;
+  const key = `${weapons.join('|')}|${you.slot}|${you.item}|${upgrades.energy || 0}|${itemKeyLabel}|${unarmed}|${dmgMods}|${dmgBonus}`;
   if (key === gearKey) return;
   gearKey = key;
   const parts = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const wid = weapons[i];
     const w = weaponInfo(wid);
     const active = you.slot === i ? ' active' : '';
     if (w) {
-      const metaLine = `${w.kind === 'melee' ? 'ближний бой' : 'стрельба'} · урон ${w.damage} · энергия ${w.energy_cost}`;
-      parts.push(`<div class="gear-item${active}">
+      const cost = energyCostFor(w, upgrades);
+      const totalDmg = Number(w.damage) + dmgBonus;
+      const dmgText = dmgBonus > 0 ? `${totalDmg} (${w.damage}+${dmgBonus})` : `${w.damage}`;
+      const metaLine = `${w.kind === 'melee' ? 'ближний бой' : 'стрельба'} · урон ${dmgText} · энергия ${cost}`;
+      parts.push(`<div class="gear-item${active}" draggable="true" data-weapon-slot="${i}" title="Перетащите в боковую панель или меню, чтобы выбросить">
         <div class="gname">${i + 1}. ${escapeHtml(w.name)} ${you.slot === i ? '•' : ''}</div>
         <div class="gmeta">${escapeHtml(metaLine)}</div>
         <div class="gdesc">${escapeHtml(w.desc || '')}</div>
+      </div>`);
+    } else if (unarmed && you.slot === i) {
+      parts.push(`<div class="gear-item${active}">
+        <div class="gname">${i + 1}. Рука ${you.slot === i ? '•' : ''}</div>
+        <div class="gdesc">Оружия нет — ЛКМ: атака рукой</div>
       </div>`);
     } else {
       parts.push(`<div class="gear-item${active}">
@@ -373,10 +517,53 @@ function renderGear(you) {
   } else {
     parts.push(`<div class="gear-item">
       <div class="gname">Предмет: пусто</div>
-      <div class="gdesc">Купите или найдите предмет (клавиша использования — в подсказках)</div>
+      <div class="gdesc">Купите или найдите предмет (${escapeHtml(itemKeyLabel)} — использовать)</div>
+    </div>`);
+  }
+  if (dmgMods > 0) {
+    const dm = damageModsInfo();
+    parts.push(`<div class="gear-item">
+      <div class="gname">Модификатор урона ×${dmgMods} (+${dmgBonus})</div>
+      <div class="gdesc">${escapeHtml((dm && dm.desc) || 'Повышает урон вашего оружия.')}</div>
     </div>`);
   }
   $('side-gear').innerHTML = parts.join('');
+}
+
+function renderTeam(s) {
+  const diff = Number(s.difficulty) || 0;
+  const ups = s.upgrades || {};
+  const stacksKey = Object.keys(ups).sort().map((k) => `${k}:${ups[k]}`).join(',');
+  const key = `${diff}|${stacksKey}`;
+  if (key === teamKey) return;
+  teamKey = key;
+  $('side-difficulty').textContent = String(diff);
+  $('difficulty-val').textContent = String(diff);
+  const maxD = difficultyMax();
+  const maxEl = $('difficulty-max');
+  if (maxEl) maxEl.textContent = String(maxD);
+  const dec = $('difficulty-dec');
+  const inc = $('difficulty-inc');
+  if (dec) dec.disabled = diff <= 0;
+  if (inc) inc.disabled = diff >= maxD;
+  const upMeta = (meta && meta.upgrades) || {};
+  const maxStacks = upgradeMaxStacks();
+  const parts = [];
+  for (const uid of Object.keys(upMeta)) {
+    const entry = upMeta[uid];
+    if (!entry || typeof entry !== 'object') continue;
+    const stacks = Number(ups[uid] || 0);
+    if (stacks <= 0) continue;
+    const col = entry.color || '#ffe066';
+    parts.push(`<div class="upg-item" title="${escapeHtml(entry.desc || '')}">
+      <span class="upg-dot" style="background:${escapeHtml(col)}"></span>
+      <span>${escapeHtml(entry.name || uid)}</span>
+      <b>×${stacks}${maxStacks ? `/${maxStacks}` : ''}</b>
+    </div>`);
+  }
+  $('side-upgrades').innerHTML = parts.length
+    ? parts.join('')
+    : '<div class="muted">Пока нет — выпадают с босса</div>';
 }
 
 function toggleMenu(open) {
@@ -581,28 +768,46 @@ export function update(cs) {
 
   // side panel: stats
   $('side-coins').textContent = you.coins ?? 0;
-  $('side-energy').textContent = you.energy ?? 0;
+  const energyCap = you.energy_cap || cls.energy_cap || 100;
+  $('side-energy').textContent = `${you.energy ?? 0} / ${energyCap}`;
   $('side-online').textContent = `${s.online ?? s.players.length} онлайн · в комнате ${s.players.length}`;
   renderStats(you.stats || {});
   renderGear(you);
+  renderTeam(s);
 
   // bottom-left HUD
   $('hud-class').textContent = cls.name || cs.cls;
   const hp = self ? self.hp : 0;
   const ar = self ? self.ar : 0;
-  setBar('hp-fill', cls.hp ? hp / cls.hp : 0);
-  setBar('armor-fill', cls.armor ? ar / cls.armor : 0);
-  $('hp-text').textContent = `${Math.max(0, Math.ceil(hp))}/${cls.hp}`;
-  $('armor-text').textContent = cls.armor ? `${Math.max(0, Math.ceil(ar))}/${cls.armor}` : '—';
+  const maxHp = self && self.mhp ? self.mhp : cls.hp;
+  const maxArmor = cls.armor;
+  setBar('hp-fill', maxHp ? hp / maxHp : 0);
+  setBar('armor-fill', maxArmor ? ar / maxArmor : 0);
+  $('hp-text').textContent = `${Math.max(0, Math.ceil(hp))}/${maxHp}`;
+  $('armor-text').textContent = maxArmor ? `${Math.max(0, Math.ceil(ar))}/${maxArmor}` : '—';
 
   // weapon/item slots
-  for (let i = 0; i < 2; i++) {
+  const upgradesNow = s.upgrades || {};
+  const anyWeapon = (you.weapons || []).some((x) => x != null);
+  for (let i = 0; i < 3; i++) {
     const wid = you.weapons ? you.weapons[i] : null;
     const w = weaponInfo(wid);
     const el = $(`slot-${i}`);
+    if (!el) continue;
     el.querySelector('span:last-child').textContent = w ? w.name : '—';
     el.classList.toggle('active', you.slot === i);
-    el.title = w ? `${w.desc || ''} · урон ${w.damage} · энергия ${w.energy_cost}` : 'Пусто — найдите оружие';
+    el.draggable = !!w;
+    if (w) el.dataset.weaponSlot = String(i);
+    else delete el.dataset.weaponSlot;
+    el.classList.toggle('draggable', !!w);
+    if (w) {
+      const totalDmg = Number(w.damage) + (Number(you.dmg_bonus) || 0);
+      el.title = `${w.desc || ''} · урон ${totalDmg} · энергия ${energyCostFor(w, upgradesNow)} · перетащите, чтобы выбросить`;
+    } else if (you.slot === i && !anyWeapon) {
+      el.title = 'Пусто — оружия нет: ЛКМ атакует рукой';
+    } else {
+      el.title = 'Пусто — найдите оружие';
+    }
   }
   const item = itemInfo(you.item);
   $('item-slot-name').textContent = item ? item.name : '—';

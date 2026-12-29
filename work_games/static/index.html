@@ -29,8 +29,9 @@
       </div>
       <div id="hud-bottom-center" class="hud-panel">
         <div id="hud-slots">
-          <div class="slot active" id="slot-0"><span class="slot-key" data-bind="swap">Q</span><span id="slot-0-name">—</span></div>
-          <div class="slot" id="slot-1"><span class="slot-key">Q</span><span id="slot-1-name">—</span></div>
+          <div class="slot active" id="slot-0"><span class="slot-key">1</span><span id="slot-0-name">—</span></div>
+          <div class="slot" id="slot-1"><span class="slot-key">2</span><span id="slot-1-name">—</span></div>
+          <div class="slot" id="slot-2"><span class="slot-key">3</span><span id="slot-2-name">—</span></div>
           <div class="slot item-slot" id="item-slot"><span class="slot-key" data-bind="item">F</span><span id="item-slot-name">—</span></div>
         </div>
         <div id="hud-abil-row">
@@ -44,6 +45,7 @@
       </div>
       <div id="toasts"></div>
     </div>
+    <div id="drag-hint" class="hidden">Отпустите в боковой панели, меню или на поле, чтобы выбросить оружие</div>
   </div>
 
   <!-- Persistent right-side info panel -->
@@ -73,6 +75,11 @@
         <div><span>Глубина</span><b id="st-depth">0</b></div>
         <div><span>Время</span><b id="st-time">0:00</b></div>
       </div>
+    </section>
+    <section class="side-section">
+      <h3>Команда</h3>
+      <div class="side-res"><span>Сложность</span><b id="side-difficulty">0</b></div>
+      <div id="side-upgrades" class="upgrades-list"></div>
     </section>
     <section class="side-section">
       <h3>Класс</h3>
@@ -109,10 +116,23 @@
         <button id="restart-btn" class="btn danger">Рестарт этажа</button>
         <button id="players-btn" class="btn">Участники…</button>
       </div>
+      <div class="row gap difficulty-row">
+        <span>Сложность: <b id="difficulty-val">0</b> / <span id="difficulty-max">5</span></span>
+        <button id="difficulty-dec" class="btn small">−</button>
+        <button id="difficulty-inc" class="btn small">+</button>
+      </div>
     </section>
     <section class="menu-section">
       <h3>Игра</h3>
       <button id="exit-btn" class="btn">Выйти из игры</button>
+    </section>
+    <section class="menu-section">
+      <h3>Музыка</h3>
+      <div class="music-row">
+        <button id="music-toggle" class="btn small">Музыка: вкл</button>
+        <input id="music-volume" type="range" min="0" max="100" step="5" value="70" aria-label="Громкость музыки" />
+        <span id="music-volume-val" class="muted">70%</span>
+      </div>
     </section>
     <section class="menu-section">
       <h3>Настройки управления</h3>
@@ -145,6 +165,11 @@
         <div id="class-cards"></div>
         <div id="join-error" class="error"></div>
         <button id="join-btn" class="btn primary big">Войти в подземелье</button>
+      </div>
+      <div class="join-music">
+        <button id="join-music-toggle" class="btn small">Музыка: вкл</button>
+        <input id="join-music-volume" type="range" min="0" max="100" step="5" value="70" aria-label="Громкость музыки" />
+        <span id="join-music-volume-val" class="muted">70%</span>
       </div>
     </div>
   </div>

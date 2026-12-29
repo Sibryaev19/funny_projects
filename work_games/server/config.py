@@ -79,17 +79,29 @@ def _validate(cfg: dict) -> None:
         "pickup_scatter", "revive_time", "revive_range", "revive_hp_fraction",
         "clear_revive_hp_fraction", "room_clear_chest_chance", "chest_weapon_chance",
         "room_clear_potion_chance", "room_load_radius",
+        "bounds_check_interval", "teleport_edge_margin",
     ):
         _require_num(world, key, "world", 0)
     waves = _require(world, "waves", dict, "world")
     for key in (
-        "max_waves", "depth_divisor", "delay", "base_enemies",
-        "enemies_per_depth", "extra_player_factor", "max_wave_size", "spawn_min_distance",
+        "max_waves", "depth_divisor", "interval", "base_enemies",
+        "enemies_per_depth", "max_wave_size", "spawn_min_distance",
     ):
         _require_num(waves, key, "world.waves", 0)
     limits = _require(world, "limits", dict, "world")
-    for key in ("max_active_enemies", "max_bullets"):
+    for key in ("max_active_enemies", "max_room_alive", "max_bullets"):
         _require_num(limits, key, "world.limits", 1)
+    arena = _require(world, "arena_blocks", dict, "world")
+    for key in (
+        "destructible_groups_min", "destructible_groups_max",
+        "indestructible_groups_min", "indestructible_groups_max",
+        "destructible_hp",
+    ):
+        _require_num(arena, key, "world.arena_blocks", 0)
+    if arena["destructible_groups_min"] < 1 or arena["indestructible_groups_min"] < 1:
+        raise ConfigError("world.arena_blocks: на арене нужны и разрушаемые, и неразрушаемые блоки")
+    if arena["destructible_hp"] < 1:
+        raise ConfigError("world.arena_blocks.destructible_hp: должен быть >= 1")
 
     economy = _require(cfg, "economy", dict, "config")
     for key in ("start_coins", "start_energy", "energy_cap"):
@@ -103,6 +115,9 @@ def _validate(cfg: dict) -> None:
     scaling = _require(cfg, "scaling", dict, "config")
     for key in (
         "hp_per_depth", "dmg_per_depth", "hp_per_extra_player",
+        "dmg_per_extra_player", "count_per_extra_player",
+        "difficulty_max", "difficulty_hp", "difficulty_dmg", "difficulty_count",
+        "max_hit_fraction",
         "elite_depth_divisor", "elite_hp", "elite_dmg", "elite_speed",
     ):
         _require_num(scaling, key, "scaling", 0)
@@ -118,7 +133,7 @@ def _validate(cfg: dict) -> None:
         _require_num(safe_objects, key, "safe_objects", 0)
     boss_common = _require(cfg, "boss_common", dict, "config")
     for key in ("phase2_hp_fraction", "phase2_speed_mult", "phase2_cooldown_mult",
-                "initial_cd_min", "initial_cd_max"):
+                "initial_cd_min", "initial_cd_max", "max_minions"):
         _require_num(boss_common, key, "boss_common", 0)
 
     abilities = _require(cfg, "abilities", dict, "config")
@@ -135,8 +150,8 @@ def _validate(cfg: dict) -> None:
         where = f"classes.{cid}"
         for key in ("name", "desc"):
             _require(c, key, str, where)
-        for key in ("hp", "armor", "speed"):
-            _require_num(c, key, where, 0)
+        for key in ("hp", "armor", "speed", "energy_cap"):
+            _require_num(c, key, where, 1 if key == "energy_cap" else 0)
         skin = _require(c, "skin", dict, where)
         _require(skin, "body", str, where + ".skin")
         _require(skin, "accent", str, where + ".skin")
@@ -176,6 +191,13 @@ def _validate(cfg: dict) -> None:
                 _require_num(w, key, where, 0)
             if float(w["energy_cost"]) != 0:
                 raise ConfigError(f"{where}.energy_cost: холодное оружие не должно тратить энергию")
+            for key in ("windup", "active"):
+                if key in w:
+                    _require_num(w, key, where, 0)
+            wu = float(w.get("windup", 0.0))
+            act = float(w.get("active", 0.0))
+            if wu + act > float(w["cooldown"]) + 1e-6:
+                raise ConfigError(f"{where}: windup + active больше cooldown")
         if "knockback" in w:
             _require_num(w, "knockback", where, 0)
         if "starter_only" in w and not isinstance(w["starter_only"], bool):
@@ -184,6 +206,22 @@ def _validate(cfg: dict) -> None:
     starter = _require(cfg["world"], "starter_weapon", str, "world")
     if starter not in weapons:
         raise ConfigError(f"world.starter_weapon: неизвестное оружие '{starter}'")
+
+    unarmed = _require(cfg, "unarmed", dict, "config")
+    for key in ("name", "desc", "color"):
+        _require(unarmed, key, str, "unarmed")
+    if _require(unarmed, "kind", str, "unarmed") != "melee":
+        raise ConfigError("unarmed.kind: рука должна быть melee")
+    for key in ("damage", "cooldown", "energy_cost", "range", "arc_deg"):
+        _require_num(unarmed, key, "unarmed", 0)
+    if float(unarmed["energy_cost"]) != 0:
+        raise ConfigError("unarmed.energy_cost: рука не должна тратить энергию")
+    for key in ("windup", "active"):
+        _require_num(unarmed, key, "unarmed", 0)
+    if float(unarmed["windup"]) + float(unarmed["active"]) > float(unarmed["cooldown"]) + 1e-6:
+        raise ConfigError("unarmed: windup + active больше cooldown")
+    if "knockback" in unarmed:
+        _require_num(unarmed, "knockback", "unarmed", 0)
 
     for eid, e in enemies.items():
         where = f"enemies.{eid}"
@@ -209,11 +247,40 @@ def _validate(cfg: dict) -> None:
             l = _require(loot, lk, dict, where + ".loot")
             _require_num(l, "min", f"{where}.loot.{lk}", 0)
             _require_num(l, "max", f"{where}.loot.{lk}", 0)
-        summon = b.get("summon")
-        if isinstance(summon, dict):
-            eid = summon.get("enemy")
-            if eid not in enemies:
-                raise ConfigError(f"{where}.summon.enemy: неизвестный враг '{eid}'")
+        summon = _require(b, "summon", dict, where)
+        eid = summon.get("enemy")
+        if eid not in enemies:
+            raise ConfigError(f"{where}.summon.enemy: неизвестный враг '{eid}'")
+        _require_num(summon, "cooldown", f"{where}.summon", 0)
+        _require_num(summon, "count", f"{where}.summon", 1)
+        for ring_key in ("phase2_ring", "rock"):
+            if ring_key not in b:
+                continue
+            ring = _require(b, ring_key, dict, where)
+            for key in ("cooldown", "count", "speed", "damage", "radius"):
+                _require_num(ring, key, f"{where}.{ring_key}", 0)
+            _require(ring, "color", str, f"{where}.{ring_key}")
+
+    damage_mods = _require(cfg, "damage_mods", dict, "config")
+    for key in ("name", "desc", "color"):
+        _require(damage_mods, key, str, "damage_mods")
+    _require_num(damage_mods, "chest_chance", "damage_mods", 0)
+    _require_num(damage_mods, "bonus", "damage_mods", 0)
+    if float(damage_mods["chest_chance"]) > 1.0:
+        raise ConfigError("damage_mods.chest_chance: должен быть в диапазоне 0..1")
+
+    upgrades = _require(cfg, "upgrades", dict, "config")
+    for key in ("max_stacks", "boss_drops"):
+        _require_num(upgrades, key, "upgrades", 0)
+    for uid, up in upgrades.items():
+        if uid in ("max_stacks", "boss_drops"):
+            continue
+        where = f"upgrades.{uid}"
+        if not isinstance(up, dict):
+            raise ConfigError(f"{where}: ожидался объект")
+        for key in ("name", "desc", "color"):
+            _require(up, key, str, where)
+        _require_num(up, "value", where, 0)
 
     for iid, it in items.items():
         where = f"items.{iid}"

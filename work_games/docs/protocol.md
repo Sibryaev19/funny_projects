@@ -12,27 +12,37 @@
 ### `in` (ввод, ~30 Гц)
 ```json
 {"t":"in","seq":123,"mx":0,"my":-1,"aim":1.57,"fire":true,
- "ability":false,"super":false,"use":false,"swap":false,"item":false}
+ "ability":false,"super":false,"use":false,"item":false,
+ "slot":1,"cycle":0}
 ```
 - `mx`,`my` — направление движения (-1..1, нормализуется сервером).
-- `aim` — угол прицела.
-- `fire` — удержание огня/атаки текущим оружием.
-- `ability`,`super`,`use`,`swap`,`item` — фронты действий (сервер реагирует на переход false→true). Отдельного удара рукой (`punch`) больше нет.
+- `aim` — угол прицела (клиент клампит точку мыши к границам комнаты, поэтому направление работает и при курсоре вне комнаты).
+- `fire` — удержание огня/атаки текущим оружием (если все 3 слота пусты — атака рукой `unarmed`).
+- `ability`,`super`,`use`,`item` — фронты действий (сервер реагирует на переход false→true). Клавиша `swap` удалена.
+- `slot` — прямой выбор слота `0..2` цифрами `1`/`2`/`3`; пустой слот игнорируется. `cycle` — шаг колёсика (`+1`/`-1`), сервер циклически переключает только занятые слоты. Поля опциональны.
+
+### `drop`
+```json
+{"t":"drop","slot":1}
+```
+Выбросить оружие из слота `0..2` (drag&drop из HUD-слота или «Снаряжения» на боковую панель/меню/поле). Оружие появляется общим пикапом у ног; если оружия не осталось — активным становится пустой слот 0 (доступна атака рукой).
 
 ### `admin`
 Только для создателя (иначе `error`/тост).
 ```json
 {"t":"admin","cmd":"restart"}
 {"t":"admin","cmd":"set_player","id":3,"hp":80,"coins":100,"energy":50}
+{"t":"admin","cmd":"set_difficulty","value":3}
 ```
-В `set_player` поля опциональны; `hp` клампится 0..max_hp (0 → лежачий, >0 → поднять), `coins` ≥ 0, `energy` 0..energy_cap.
+В `set_player` поля опциональны; `hp` клампится 0..max_hp (0 → лежачий, >0 → поднять), `coins` ≥ 0, `energy` 0..`classes.<cls>.energy_cap` (предел класса цели). `set_difficulty` клампит `value` в 0..`scaling.difficulty_max`; сложность видна всем в `state.difficulty` и сохраняется при рестарте этажа.
 
 ## Сервер → клиент
 ### `hello`
 ```json
 {"t":"hello","id":1,"creator":true,"cls":"knight",
- "profile":{"coins":0,"energy":50,"stats":{"kills":0,"deaths":0,"rooms_cleared":0,"bosses_killed":0,"best_depth":0,"play_seconds":0}}}
+ "profile":{"coins":0,"energy":50}}
 ```
+Профиль между сессиями хранит только монеты и энергию; статистика сессионная и приходит в `state.you.stats`.
 
 ### `room` (при входе/смене комнаты)
 ```json
@@ -42,7 +52,7 @@
  "neighbors":[{"dir":"E","id":"1,0","gx":1,"gy":0,"type":"enemy","subtype":null,"depth":1,"visited":false,"cleared":false}],
  "tr":{"from":"0,0","dir":"E"}}
 ```
-- `rows[y][x]` — `'1'` стена/препятствие, `'0'` пол. Дверные тайлы в рядах — `'0'`; при `locked=true` сервер считает их стенами и не пускает (клиент тоже для предсказания).
+- `rows[y][x]` — `'0'` пол, `'1'` стена/обычное препятствие (неразрушимое), `'2'` разрушаемый блок босс-арены, `'3'` неразрушаемый блок босс-арены; всё, что не `'0'`, твёрдое. Дверные тайлы в рядах — `'0'`; при `locked=true` сервер считает их стенами и не пускает (клиент тоже для предсказания). В `room` также приходит `blocks`: `[{"x":tx,"y":ty,"hp":30.0,"mhp":30.0}]` для всех `'2'` (текущее HP для трещин).
 - `type`: `start`|`enemy`|`safe`|`boss`; `subtype` для safe: `shop`|`supplies`|`object`.
 - `visited`/`cleared` — текущая комната посещена/зачищена.
 - `neighbors` — известные соседние комнаты (метаданные для миникарты и подсказок у дверей); `dir` — направление двери из текущей комнаты.
@@ -51,31 +61,35 @@
 ### `state` (30 Гц)
 ```json
 {"t":"state","tick":100,"phase":"playing","creator":1,"room":"0,0","locked":false,
+ "difficulty":0,"upgrades":{"max_hp":1,"damage":0,"energy":0},
  "players":[{"id":1,"n":"Вася","cl":"knight","x":5.5,"y":7.2,"a":1.57,
-             "hp":140,"ar":80,"dn":0,"rv":0,"iv":0,"ds":0,"w":"knife"}],
+             "hp":160,"mhp":160,"ar":80,"dn":0,"rv":0,"iv":0,"ds":0,"w":"knife"}],
  "enemies":[{"id":4,"k":"slime","x":10.2,"y":4.1,"hp":20,"mhp":28,"r":0.38,"st":0,"el":0,"sl":0}],
  "bullets":[{"id":9,"x":6,"y":7,"r":0.1,"c":"#ffd866","en":0}],
- "pickups":[{"id":3,"k":"coin","x":8,"y":5,"amt":2,"w":null,"it":null}],
+ "pickups":[{"id":3,"k":"coin","x":8,"y":5,"amt":2,"w":null,"it":null,"u":null}],
  "objects":[{"id":2,"k":"shop_offer","x":12,"y":3,"price":40,"w":"pistol","it":null,"st":0}],
- "you":{"coins":10,"energy":40,"super":30,"abil_cd":0,"abil_cd_max":10,
-        "weapons":["knife","pistol"],"slot":0,"item":"potion","spd_left":0,
-        "dash_left":0,"dash_vx":0,"dash_vy":0},
+ "you":{"coins":10,"energy":40,"energy_cap":140,"super":30,"abil_cd":0,"abil_cd_max":10,
+        "weapons":["knife","pistol",null],"slot":0,"item":"potion","spd_left":0,
+        "dmg_mods":1,"dmg_bonus":2.0,
+        "dash_left":0,"dash_vx":0,"dash_vy":0,"stats":{"kills":0,"deaths":0}},
  "ev":[{"e":"hit","x":10,"y":4,"d":12,"to":"enemy"}]}
 ```
-- `online` — всего онлайн; `players` — только игроки в комнате клиента. `dn` — лежачий (0/1), `rv` — прогресс подъёма 0..1, `iv` — остаток неуязвимости (сек), `ds` — идёт кувырок/рывок (0/1), `w` — активное оружие.
+- `online` — всего онлайн; `players` — только игроки в комнате клиента. `dn` — лежачий (0/1), `rv` — прогресс подъёма 0..1, `iv` — остаток неуязвимости (сек), `ds` — идёт кувырок/рывок (0/1), `w` — активное оружие, `mhp` — максимальное HP (с учётом командных апгрейдов).
+- `difficulty` — сложность 0..max; `upgrades` — счётчики командных апгрейдов по типам (`max_hp`, `damage`, `energy`).
 - `enemies`: `k` — ключ из `enemies`/`bosses`, `st` — состояние ИИ (0 обычное, 1 замах, 2 рывок, 3 фитиль и т.п.), `el` — тир усиления, `sl` — замедление (0..1 фактор, 1 = не замедлен).
 - `bullets`: `en` — 1 если вражеская пуля; `c` — цвет; `r` — радиус.
-- `pickups`: личные (`coin`/`energy`) приходят только владельцу; `weapon` (поле `w`) и `item` (`it`) — общие.
+- `pickups`: личные (`coin`/`energy`) приходят только владельцу; `weapon` (поле `w`), `item` (`it`), `upgrade` (`u` — ключ из `upgrades`) и `damage` (модификатор урона, `amt` — бонус в единицах, обычно 2) — общие. Подобранный `damage` навсегда (до рестарта этажа) увеличивает урон оружия только этого игрока.
 - `objects`: `chest` (сундук, `st` 0/1 открыт), `altar`, `fountain`, `shop_offer` (`price`, `w` или `it`, `st` 0/1 продан).
-- `you`: приватные данные; `spd_left` — остаток ускорения (сек), `super_active`/`super_left` — активный супер, `dash_left`/`dash_vx`/`dash_vy` — состояние рывка (для синхронизации предсказания), `seq` — последний обработанный номер ввода, `stats` — живая статистика игрока.
+- `you`: приватные данные; `weapons` — 3 слота (все `null` = оружия нет, активен слот 0 и доступна рука), `slot` — активный слот; `energy_cap` — предел энергии класса; `dmg_mods` — число личных стаков модификатора урона, `dmg_bonus` — суммарная прибавка к урону оружия в единицах; `spd_left` — остаток ускорения (сек), `super_active`/`super_left` — активный супер, `dash_left`/`dash_vx`/`dash_vy` — состояние рывка (для синхронизации предсказания), `seq` — последний обработанный номер ввода, `stats` — сессионная статистика игрока (между сессиями не сохраняется). Урон суперов не даёт заряд супера.
 - Если клиент — создатель, в `state` добавляется `admin_players`: `[{"id","n","cl","hp","mhp","coins","energy","room","dn"}]` — все онлайн-игроки для окна «Участники».
 - `ev` — события тика (см. ниже); приходят только релевантные комнате/глобальные.
 
 ### События (`ev`)
 - `{"e":"join","n":"Вася"}`, `{"e":"leave","n":"Вася"}`, `{"e":"restart"}`, `{"e":"defeat"}`
 - `{"e":"shot","id":3,"x":..,"y":..,"a":..,"w":"pistol"}`, `{"e":"hit","x":..,"y":..,"d":12,"to":"enemy"|"player"|"boss"}`
-- `{"e":"explode","x":..,"y":..,"r":2.0}`, `{"e":"kill","x":..,"y":..}`, `{"e":"slash","id":3,"w":"knife","a":..,"rg":..,"arc":..}`, `{"e":"block","x":..,"y":..}` (взмах холодного оружия сбил пулю)
-- `{"e":"freeze","x":..,"y":..,"r":4}`, `{"e":"heal","x":..,"y":..,"r":3}`, `{"e":"whirl","id":3,"r":2.5}`, `{"e":"telegraph","x":..,"y":..,"r":2.2,"t":0.6}`, `{"e":"tp","x":..,"y":..}`, `{"e":"chest","x":..,"y":..,"w":"pistol"}`, `{"e":"take","id":3}`, `{"e":"item","id":3,"it":"potion"}`
+- `{"e":"explode","x":..,"y":..,"r":2.0}`, `{"e":"kill","x":..,"y":..}`, `{"e":"slash","id":3,"x":..,"y":..,"w":"knife|sword|unarmed","a":..,"rg":..,"arc":..,"wu":0.06,"act":0.14}` (начало замаха: `wu` — замах, `act` — активное окно; урон и блок пуль только в активном окне; `unarmed` — рука без оружия), `{"e":"block","x":..,"y":..}` (взмах холодного оружия сбил пулю)
+- `{"e":"freeze","x":..,"y":..,"r":4}`, `{"e":"heal","x":..,"y":..,"r":3}`, `{"e":"whirl","id":3,"r":2.5}`, `{"e":"telegraph","x":..,"y":..,"r":2.2,"t":0.6}`, `{"e":"tp","x":..,"y":..}`, `{"e":"chest","x":..,"y":..,"w":"pistol"}`, `{"e":"take","id":3}`, `{"e":"item","id":3,"it":"potion"}`, `{"e":"upgrade_drop","x":..,"y":..,"u":"max_hp"}`, `{"e":"upgrade","id":3,"u":"max_hp"}`, `{"e":"mod_drop","x":..,"y":..}` (сундук выронил модификатор урона), `{"e":"damage_mod","id":3,"n":1,"b":2}` (игрок подобрал стак)
+- Блоки арены: `{"e":"block_hit","x":..,"y":..,"tx":7,"ty":4,"hp":18.0}` и `{"e":"block_break","x":..,"y":..,"tx":7,"ty":4}` (тайл `'2'` стал `'0'`; `block_hit` приходит только если блок не разрушен)
 - `{"e":"room_clear","room":"2,-1"}`, `{"e":"boss","k":"slime_king","n":"Король слизней","x":..,"y":..}`, `{"e":"boss_phase","name":"Король слизней","id":..}`
 - `{"e":"down","id":3}`, `{"e":"revive","id":3}`, `{"e":"super","id":3,"k":"whirlwind"}`, `{"e":"ability","id":3,"k":"shield"}`
 - `{"e":"toast","m":"Текст"}`
@@ -87,7 +101,7 @@
 При ошибке `join` соединение закрывается; при прочих — остаётся.
 
 ## HTTP
-- `GET {base_path}api/meta` → публичные данные контента: `classes` (имя, hp, armor, speed, skin, ability/super), `abilities`, `supers`, `weapons`, `items`, `enemies`, `bosses`, `elite_colors` (цвета усиленных врагов), `super` (макс. заряд), `world` (размеры комнаты, tile_size, player_radius, pickup_range, revive_time, starter_weapon).
+- `GET {base_path}api/meta` → публичные данные контента: `classes` (имя, hp, armor, speed, energy_cap, skin, ability/super), `abilities`, `supers`, `weapons`, `unarmed` (параметры атаки рукой), `items`, `enemies`, `bosses`, `upgrades` (типы, значения, `max_stacks`, `boss_drops`), `damage_mods` (имя/описание/цвет/шанс/бонус), `elite_colors` (цвета усиленных врагов), `super` (макс. заряд), `world` (размеры комнаты, tile_size, player_radius, pickup_range, revive_time, starter_weapon, difficulty_max).
 - `GET {base_path}` → `static/index.html`; остальные файлы — относительными путями.
 
 ## Примечания

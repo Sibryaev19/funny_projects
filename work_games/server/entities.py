@@ -3,6 +3,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+WEAPON_SLOTS = 3
+
+SESSION_STATS_DEFAULTS = {
+    "kills": 0,
+    "deaths": 0,
+    "rooms_cleared": 0,
+    "bosses_killed": 0,
+    "best_depth": 0,
+    "play_seconds": 0.0,
+}
+
+
+def new_stats() -> dict:
+    """Fresh per-session statistics (not persisted between sessions)."""
+    return dict(SESSION_STATS_DEFAULTS)
+
 
 @dataclass
 class Player:
@@ -33,17 +49,17 @@ class Player:
     in_ability: bool = False
     in_super: bool = False
     in_use: bool = False
-    in_swap: bool = False
     in_item: bool = False
     # latched button presses (consumed on the next tick)
     press_ability: bool = False
     press_super: bool = False
     press_use: bool = False
-    press_swap: bool = False
     press_item: bool = False
+    press_slot: int = -1  # direct slot selection (0..2), -1 = none
+    press_cycle: int = 0  # weapon wheel steps (+1 next, -1 prev)
 
     # --- combat / inventory ---
-    weapons: list[str | None] = field(default_factory=lambda: [None, None])
+    weapons: list[str | None] = field(default_factory=lambda: [None] * WEAPON_SLOTS)
     slot: int = 0
     item: str | None = None
     super_charge: float = 0.0
@@ -60,8 +76,11 @@ class Player:
     super_data: dict = field(default_factory=dict)
     speed_buff_until: float = 0.0
     speed_buff_mult: float = 1.0
+    damage_mods: int = 0  # personal weapon-damage modifier stacks from chests
+    swing: dict | None = None  # active melee swing (windup/active phases)
 
     # --- misc ---
+    stats: dict = field(default_factory=new_stats)  # session-only statistics
     revive_progress: float = 0.0
     joined_seq: int = 0
     last_seq: int = 0
@@ -130,12 +149,13 @@ class Bullet:
 class Pickup:
     id: int
     room_id: str
-    kind: str  # coin | energy | weapon | item
+    kind: str  # coin | energy | weapon | item | upgrade | damage
     x: float
     y: float
     amount: int = 0
     weapon: str | None = None
     item: str | None = None
+    upgrade: str | None = None
     owner: int | None = None
     ttl: float = 30.0
 
@@ -176,5 +196,7 @@ class Room:
     waves_total: int = 0
     wave_index: int = 0
     wave_pending: float = 0.0
+    spawn_queue: int = 0  # enemies from triggered batches not yet spawned
     combat_started: bool = False
     boss_id: int | None = None
+    block_hp: dict[str, float] = field(default_factory=dict)  # "tx,ty" -> hp (destructible)

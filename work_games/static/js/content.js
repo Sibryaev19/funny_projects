@@ -11,9 +11,26 @@ export function weaponInfo(id) {
   if (!id || !META) return null;
   return (META.weapons && META.weapons[id]) || null;
 }
+export function unarmedInfo() {
+  return (META && META.unarmed) || null;
+}
 export function itemInfo(id) {
   if (!id || !META) return null;
   return (META.items && META.items[id]) || null;
+}
+export function upgradeInfo(id) {
+  if (!id || !META || !META.upgrades) return null;
+  const entry = META.upgrades[id];
+  return entry && typeof entry === 'object' ? entry : null;
+}
+export function damageModsInfo() {
+  return (META && META.damage_mods) || null;
+}
+export function upgradeMaxStacks() {
+  return Number((META && META.upgrades && META.upgrades.max_stacks) || 0);
+}
+export function difficultyMax() {
+  return Number((META && META.world && META.world.difficulty_max) || 5);
 }
 export function enemyInfo(kind) {
   if (!kind || !META) return null;

@@ -1,35 +1,21 @@
 """Persistent player profiles keyed by nickname.
 
-Stored in a JSON file (data/players.json by default). Coins and energy are
-carried between sessions; stats are cumulative. Writes are atomic.
+Stored in a JSON file (data/players.json by default). Only coins and energy
+are carried between sessions; statistics live for the current session only.
+Writes are atomic.
 """
 from __future__ import annotations
 
 import json
 import os
-import time
 from pathlib import Path
-
-STATS_DEFAULTS = {
-    "kills": 0,
-    "deaths": 0,
-    "rooms_cleared": 0,
-    "bosses_killed": 0,
-    "best_depth": 0,
-    "play_seconds": 0.0,
-}
 
 
 def _normalize(profile: dict, start_coins: int, start_energy: int) -> dict:
     profile = profile if isinstance(profile, dict) else {}
     coins = profile.get("coins", start_coins)
     energy = profile.get("energy", start_energy)
-    stats_in = profile.get("stats") if isinstance(profile.get("stats"), dict) else {}
-    stats = {}
-    for key, default in STATS_DEFAULTS.items():
-        value = stats_in.get(key, default)
-        stats[key] = float(value) if key == "play_seconds" else int(value)
-    return {"coins": int(coins), "energy": int(energy), "stats": stats}
+    return {"coins": int(coins), "energy": int(energy)}
 
 
 class ProfileStore:
@@ -93,5 +79,4 @@ class ProfileStore:
         return {
             "coins": int(profile["coins"]),
             "energy": int(profile["energy"]),
-            "stats": dict(profile["stats"]),
         }

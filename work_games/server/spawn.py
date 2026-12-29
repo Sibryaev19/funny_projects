@@ -5,6 +5,7 @@ import math
 import random
 
 from . import rooms as room_utils
+from .economy import energy_cap_for
 from .entities import Enemy, Pickup, Room, RoomObject
 from .floor import weighted_choice
 
@@ -31,11 +32,19 @@ def wave_count(cfg: dict, depth: int) -> int:
     return 1 + min(int(w["max_waves"]) - 1, (depth + 1) // div)
 
 
-def wave_size(cfg: dict, depth: int, n_players: int) -> int:
+def spawn_difficulty(world) -> int:
+    scaling = world.cfg["scaling"]
+    raw = int(getattr(world, "difficulty", 0))
+    return max(0, min(raw, int(scaling["difficulty_max"])))
+
+
+def wave_size(cfg: dict, depth: int, n_players: int, difficulty: int = 0) -> int:
     w = cfg["world"]["waves"]
+    scaling = cfg["scaling"]
     base = float(w["base_enemies"]) + float(w["enemies_per_depth"]) * depth
-    size = base * (1.0 + float(w["extra_player_factor"]) * max(0, n_players - 1))
-    size = int(round(size))
+    count_mult = 1.0 + float(scaling["count_per_extra_player"]) * max(0, n_players - 1)
+    count_mult *= 1.0 + float(scaling["difficulty_count"]) * max(0, int(difficulty))
+    size = int(round(base * count_mult))
     return max(1, min(int(w["max_wave_size"]), size))
 
 
@@ -52,7 +61,11 @@ def enemy_pool(cfg: dict, depth: int) -> dict[str, float]:
 def spawn_enemy(world, room: Room, kind: str, x: float, y: float, *,
                 tier: int | None = None, is_boss: bool = False, mini: bool = False) -> Enemy | None:
     cfg = world.cfg
-    if len(room.enemies) >= int(cfg["world"]["limits"]["max_active_enemies"]):
+    limits = cfg["world"]["limits"]
+    if len(room.enemies) >= int(limits["max_room_alive"]):
+        return None
+    active = sum(len(r.enemies) for r in world.floor.rooms.values())
+    if active >= int(limits["max_active_enemies"]):
         return None
     table = cfg["bosses"] if is_boss else cfg["enemies"]
     if kind not in table:
@@ -66,10 +79,13 @@ def spawn_enemy(world, room: Room, kind: str, x: float, y: float, *,
     scaling = cfg["scaling"]
     depth = room.depth
     n_players = max(1, len(world.players))
+    diff = spawn_difficulty(world)
     hp_mult = (1.0 + float(scaling["hp_per_depth"]) * depth) * (
         1.0 + float(scaling["hp_per_extra_player"]) * (n_players - 1)
-    )
-    dmg_scale = 1.0 + float(scaling["dmg_per_depth"]) * depth
+    ) * (1.0 + float(scaling["difficulty_hp"]) * diff)
+    dmg_scale = (1.0 + float(scaling["dmg_per_depth"]) * depth) * (
+        1.0 + float(scaling["dmg_per_extra_player"]) * (n_players - 1)
+    ) * (1.0 + float(scaling["difficulty_dmg"]) * diff)
     speed_mult = 1.0
     if mini:
         split = entry.get("split", {})
@@ -111,11 +127,12 @@ def spawn_enemy(world, room: Room, kind: str, x: float, y: float, *,
 
 
 def spawn_wave(world, room: Room, wave_no: int) -> None:
+    """Spawn one full batch directly (kept for tests / debug tools)."""
     cfg = world.cfg
     waves = cfg["world"]["waves"]
     pool = enemy_pool(cfg, room.depth)
     n_players = max(1, len(world.players))
-    size = wave_size(cfg, room.depth, n_players)
+    size = wave_size(cfg, room.depth, n_players, spawn_difficulty(world))
     avoid = [(p.x, p.y) for p in world.players.values() if p.room_id == room.id and not p.downed]
     min_dist = float(waves["spawn_min_distance"])
     for _ in range(size):
@@ -126,6 +143,35 @@ def spawn_wave(world, room: Room, wave_no: int) -> None:
             e.wave = wave_no
 
 
+def _spawn_from_queue(world, room: Room) -> int:
+    """Spawn queued enemies of triggered batches while room/global caps allow."""
+    cfg = world.cfg
+    if room.spawn_queue <= 0:
+        return 0
+    limits = cfg["world"]["limits"]
+    cap_room = int(limits["max_room_alive"])
+    cap_global = int(limits["max_active_enemies"])
+    waves = cfg["world"]["waves"]
+    pool = enemy_pool(cfg, room.depth)
+    min_dist = float(waves["spawn_min_distance"])
+    spawned = 0
+    while room.spawn_queue > 0 and len(room.enemies) < cap_room:
+        active = sum(len(r.enemies) for r in world.floor.rooms.values())
+        if active >= cap_global:
+            break
+        avoid = [(p.x, p.y) for p in world.players.values()
+                 if p.room_id == room.id and not p.downed]
+        kind = weighted_choice(world.rng, pool)
+        x, y = room_utils.random_floor_pos(world.rng, room, avoid=avoid, min_dist=min_dist)
+        e = spawn_enemy(world, room, kind, x, y)
+        if e is None:
+            break
+        e.wave = room.wave_index
+        room.spawn_queue -= 1
+        spawned += 1
+    return spawned
+
+
 def start_combat(world, room: Room) -> None:
     """Called the first time players enter an uncleared enemy/boss room."""
     cfg = world.cfg
@@ -134,6 +180,7 @@ def start_combat(world, room: Room) -> None:
     room.locked = True
     room.combat_started = True
     room.cleared = False
+    room.spawn_queue = 0
     if room.type == "boss":
         kind = world.rng.choice(list(cfg["bosses"].keys()))
         x, y = room_utils.spawn_positions(room, 1)[0]
@@ -142,29 +189,33 @@ def start_combat(world, room: Room) -> None:
             room.boss_id = boss.id
             world.add_event(room.id, {"e": "boss", "k": kind, "n": boss.name, "x": x, "y": y})
         room.waves_total = 0
+        room.wave_index = 0
+        room.wave_pending = 0.0
     else:
+        n_players = max(1, len(world.players))
         room.waves_total = wave_count(cfg, room.depth)
         room.wave_index = 1
-        room.wave_pending = 0.0
-        spawn_wave(world, room, 1)
+        room.wave_pending = float(cfg["world"]["waves"]["interval"])
+        room.spawn_queue = wave_size(cfg, room.depth, n_players, spawn_difficulty(world))
+        _spawn_from_queue(world, room)
 
 
 def update_waves(world, room: Room, dt: float) -> None:
-    """Enemy rooms: spawn next wave when current one is dead, or clear the room."""
+    """Enemy rooms: timed batches from a finite pool, cleared when pool is empty."""
     if room.type != "enemy" or not room.combat_started or room.cleared:
         return
-    if room.enemies:
-        return
     cfg = world.cfg
+    waves_cfg = cfg["world"]["waves"]
+    _spawn_from_queue(world, room)
     if room.wave_index < room.waves_total:
-        if room.wave_pending <= 0:
-            room.wave_pending = float(cfg["world"]["waves"]["delay"])
         room.wave_pending -= dt
         if room.wave_pending <= 0:
-            room.wave_pending = 0.0
             room.wave_index += 1
-            spawn_wave(world, room, room.wave_index)
-    else:
+            room.wave_pending = float(waves_cfg["interval"])
+            n_players = max(1, len(world.players))
+            room.spawn_queue += wave_size(cfg, room.depth, n_players, spawn_difficulty(world))
+            _spawn_from_queue(world, room)
+    if not room.enemies and room.spawn_queue <= 0 and room.wave_index >= room.waves_total:
         on_room_cleared(world, room)
 
 
@@ -186,10 +237,11 @@ def _scatter_point(world, room: Room, x: float, y: float, radius: float) -> tupl
 
 def _spawn_pickup(world, room: Room, kind: str, x: float, y: float, *,
                   amount: int = 0, weapon: str | None = None, item: str | None = None,
+                  upgrade: str | None = None,
                   owner: int | None = None, ttl: float = 0.0) -> Pickup:
     pk = Pickup(
         id=world.new_id(), room_id=room.id, kind=kind, x=x, y=y,
-        amount=amount, weapon=weapon, item=item, owner=owner, ttl=ttl,
+        amount=amount, weapon=weapon, item=item, upgrade=upgrade, owner=owner, ttl=ttl,
     )
     room.pickups.append(pk)
     return pk
@@ -214,6 +266,19 @@ def spawn_shared_weapon(world, room: Room, weapon_id: str, x: float, y: float) -
 def spawn_shared_item(world, room: Room, item_id: str, x: float, y: float) -> None:
     px, py = _scatter_point(world, room, x, y, 0.8)
     _spawn_pickup(world, room, "item", px, py, item=item_id, owner=None, ttl=0.0)
+
+
+def spawn_shared_damage_mod(world, room: Room, x: float, y: float, bonus: int) -> None:
+    """Second, independent chest drop: a personal weapon-damage modifier pickup."""
+    px, py = _scatter_point(world, room, x, y, 0.8)
+    _spawn_pickup(world, room, "damage", px, py, amount=int(bonus), owner=None, ttl=0.0)
+    world.add_event(room.id, {"e": "mod_drop", "x": px, "y": py})
+
+
+def spawn_shared_upgrade(world, room: Room, upgrade_id: str, x: float, y: float) -> None:
+    px, py = _scatter_point(world, room, x, y, 1.2)
+    _spawn_pickup(world, room, "upgrade", px, py, upgrade=upgrade_id, owner=None, ttl=0.0)
+    world.add_event(room.id, {"e": "upgrade_drop", "x": px, "y": py, "u": upgrade_id})
 
 
 def loot_weapons(cfg: dict) -> list[str]:
@@ -321,9 +386,18 @@ def _drop_boss_loot(world, room: Room, loot: dict, x: float, y: float, boss_name
         spawn_shared_weapon(world, room, random_weapon(world.cfg, rng), x, y)
     if rng.random() < float(loot.get("potion_chance", 0.0)):
         spawn_shared_item(world, room, "potion", x, y)
+    up_cfg = world.cfg.get("upgrades") or {}
+    drops = int(up_cfg.get("boss_drops", 0))
+    pool = [uid for uid, entry in up_cfg.items() if isinstance(entry, dict)]
+    if drops > 0 and pool:
+        rng.shuffle(pool)
+        for uid in pool[:min(drops, len(pool))]:
+            spawn_shared_upgrade(world, room, uid, x, y)
+        world.add_event(room.id, {"e": "toast", "m": "Босс оставил командные улучшения!"})
 
 
-def on_enemy_killed(world, room: Room, enemy: Enemy, killer_id: int | None) -> None:
+def on_enemy_killed(world, room: Room, enemy: Enemy, killer_id: int | None,
+                    charge_super: bool = True) -> None:
     """Called by combat.kill_enemy after the enemy was removed from room.enemies."""
     cfg = world.cfg
     rng = world.rng
@@ -336,12 +410,12 @@ def on_enemy_killed(world, room: Room, enemy: Enemy, killer_id: int | None) -> N
         room.enemies.clear()
         room.bullets.clear()
         _drop_boss_loot(world, room, entry.get("loot", {}), x, y, enemy.name)
-        if killer is not None:
+        if killer is not None and charge_super:
             killer.super_charge = min(float(cfg["super"]["max"]),
                                       killer.super_charge + float(cfg["super"]["per_boss_kill"]))
         for p in world.players.values():
             if p.room_id == room.id:
-                p.profile["stats"]["bosses_killed"] = int(p.profile["stats"]["bosses_killed"]) + 1
+                p.stats["bosses_killed"] = int(p.stats["bosses_killed"]) + 1
         world.add_event(room.id, {"e": "toast", "m": f"Босс повержен: {enemy.name}!"})
         on_room_cleared(world, room, boss_room=True)
         return
@@ -368,10 +442,11 @@ def on_enemy_killed(world, room: Room, enemy: Enemy, killer_id: int | None) -> N
                 mini.wave = enemy.wave
 
     if killer is not None:
-        factor = 1.5 if enemy.is_mini else 1.0
-        gain = float(cfg["super"]["per_kill"]) * factor
-        killer.super_charge = min(float(cfg["super"]["max"]), killer.super_charge + gain)
-        killer.profile["stats"]["kills"] = int(killer.profile["stats"]["kills"]) + 1
+        if charge_super:
+            factor = 1.5 if enemy.is_mini else 1.0
+            gain = float(cfg["super"]["per_kill"]) * factor
+            killer.super_charge = min(float(cfg["super"]["max"]), killer.super_charge + gain)
+        killer.stats["kills"] = int(killer.stats["kills"]) + 1
 
 
 def on_room_cleared(world, room: Room, boss_room: bool = False) -> None:
@@ -383,6 +458,7 @@ def on_room_cleared(world, room: Room, boss_room: bool = False) -> None:
     room.locked = False
     room.combat_started = False
     room.wave_pending = 0.0
+    room.spawn_queue = 0
     room.bullets.clear()
 
     players_in_room = [p for p in world.players.values() if p.room_id == room.id]
@@ -395,7 +471,7 @@ def on_room_cleared(world, room: Room, boss_room: bool = False) -> None:
                 if pk.kind == "coin":
                     owner.coins += int(pk.amount)
                 else:
-                    owner.energy = min(int(cfg["economy"]["energy_cap"]), owner.energy + int(pk.amount))
+                    owner.energy = min(energy_cap_for(cfg, owner), owner.energy + int(pk.amount))
                 continue
         remaining.append(pk)
     room.pickups = remaining
@@ -406,7 +482,7 @@ def on_room_cleared(world, room: Room, boss_room: bool = False) -> None:
             p.hp = p.max_hp * float(cfg["world"]["clear_revive_hp_fraction"])
             p.revive_progress = 0.0
             world.add_event(room.id, {"e": "revive", "id": p.id})
-        p.profile["stats"]["rooms_cleared"] = int(p.profile["stats"]["rooms_cleared"]) + 1
+        p.stats["rooms_cleared"] = int(p.stats["rooms_cleared"]) + 1
 
     world.add_event(room.id, {"e": "room_clear", "room": room.id})
 

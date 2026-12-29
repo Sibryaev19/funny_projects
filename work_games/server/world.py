@@ -6,7 +6,8 @@ import random
 
 from . import ai, combat, spawn
 from . import rooms as room_utils
-from .entities import Player
+from .economy import class_energy_cap
+from .entities import Player, WEAPON_SLOTS, new_stats
 from .floor import Floor
 from .protocol import meta_payload, room_message, state_message
 
@@ -28,10 +29,13 @@ class World:
         self.creator_id: int | None = None
         self.creator_name: str | None = None
         self.phase = "playing"
+        self.difficulty = 0
+        self.team_upgrades: dict[str, int] = {}
         self.events: list[tuple[str | None, dict]] = []
         self.pending: dict[int, list[dict]] = {}
         self.floor: Floor | None = None
         self._join_seq = 0
+        self._bounds_timer = 0.0
         self.reset_floor(announce=False)
 
     # ------------------------------------------------------------------
@@ -76,8 +80,37 @@ class World:
         return {
             "coins": int(p.coins),
             "energy": int(p.energy),
-            "stats": dict(p.profile.get("stats", {})),
         }
+
+    # ------------------------------------------------------------------
+    # team upgrades / difficulty
+    # ------------------------------------------------------------------
+    def _upgrade_table(self) -> dict:
+        return self.cfg.get("upgrades") or {}
+
+    def _team_upgrade_hp_bonus(self) -> float:
+        up = self._upgrade_table().get("max_hp") or {}
+        return int(self.team_upgrades.get("max_hp", 0)) * float(up.get("value", 0.0))
+
+    def apply_team_upgrade(self, uid: str) -> str:
+        up_cfg = self._upgrade_table()
+        entry = up_cfg.get(uid)
+        if not isinstance(entry, dict):
+            return "Неизвестное улучшение"
+        max_stacks = int(up_cfg.get("max_stacks", 0))
+        cur = int(self.team_upgrades.get(uid, 0))
+        name = entry.get("name", uid)
+        if max_stacks > 0 and cur >= max_stacks:
+            return f"{name}: уже максимум"
+        self.team_upgrades[uid] = cur + 1
+        if uid == "max_hp":
+            val = float(entry.get("value", 0.0))
+            for q in self.players.values():
+                q.max_hp += val
+                if not q.downed:
+                    q.hp = min(q.max_hp, q.hp + val)
+        suffix = f" ({cur + 1}/{max_stacks})" if max_stacks > 0 else ""
+        return f"Улучшение команды: {name}{suffix}"
 
     def state_for(self, pid: int) -> dict:
         return state_message(self, self.players[pid])
@@ -95,6 +128,8 @@ class World:
         start_room.visited = True
         start_room.cleared = True
         self.phase = "playing"
+        self.team_upgrades = {}
+        self._bounds_timer = 0.0
         self.events = []
         self.pending = {}
         n = max(1, len(self.players))
@@ -107,6 +142,8 @@ class World:
             self.add_event(None, {"e": "restart"})
 
     def _reset_player_for_new_floor(self, p: Player, room, x: float, y: float) -> None:
+        cls_cfg = self.cfg["classes"][p.cls]
+        p.max_hp = float(cls_cfg["hp"]) + self._team_upgrade_hp_bonus()
         p.room_id = room.id
         p.x, p.y = x, y
         p.hp = p.max_hp
@@ -114,8 +151,9 @@ class World:
         p.downed = False
         p.revive_progress = 0.0
         starter = self.cfg["world"].get("starter_weapon")
-        p.weapons = [starter, None]
+        p.weapons = [starter] + [None] * (WEAPON_SLOTS - 1)
         p.slot = 0
+        p.swing = None
         p.item = None
         p.super_charge = 0.0
         p.super_kind = None
@@ -129,6 +167,7 @@ class World:
         p.dash_vy = 0.0
         p.speed_buff_until = 0.0
         p.speed_buff_mult = 1.0
+        p.damage_mods = 0
         p.next_shot_time = 0.0
         p.last_damage_time = -1e9
         p.in_mx = 0.0
@@ -138,9 +177,10 @@ class World:
         p.press_ability = False
         p.press_super = False
         p.press_use = False
-        p.press_swap = False
         p.press_item = False
-        p.profile["stats"]["best_depth"] = max(int(p.profile["stats"].get("best_depth", 0)), room.depth)
+        p.press_slot = -1
+        p.press_cycle = 0
+        p.stats["best_depth"] = max(int(p.stats.get("best_depth", 0)), room.depth)
 
     def join(self, name: str, cls: str) -> Player:
         if not isinstance(name, str) or not isinstance(cls, str):
@@ -167,16 +207,19 @@ class World:
         idx = sum(1 for q in self.players.values() if q.room_id == room.id)
         positions = room_utils.spawn_positions(room, idx + 1)
         x, y = positions[min(idx, len(positions) - 1)]
+        max_hp = float(cls_cfg["hp"]) + self._team_upgrade_hp_bonus()
+        energy_cap = class_energy_cap(self.cfg, cls)
         p = Player(
             id=pid, name=name, cls=cls, room_id=room.id, x=x, y=y,
-            max_hp=float(cls_cfg["hp"]), max_armor=float(cls_cfg["armor"]),
+            max_hp=max_hp, max_armor=float(cls_cfg["armor"]),
             speed=float(cls_cfg["speed"]),
-            hp=float(cls_cfg["hp"]), armor=float(cls_cfg["armor"]),
-            coins=int(profile["coins"]), energy=int(profile["energy"]),
-            profile=profile, joined_seq=self._join_seq,
+            hp=max_hp, armor=float(cls_cfg["armor"]),
+            coins=int(profile["coins"]),
+            energy=max(0, min(energy_cap, int(profile["energy"]))),
+            profile=profile, stats=new_stats(), joined_seq=self._join_seq,
         )
         starter = self.cfg["world"].get("starter_weapon")
-        p.weapons = [starter, None]
+        p.weapons = [starter] + [None] * (WEAPON_SLOTS - 1)
         self.players[pid] = p
         if self.creator_name is None:
             self.creator_name = name
@@ -188,7 +231,7 @@ class World:
                 self.add_event(None, {"e": "toast", "m": f"Создатель вернулся: {name}"})
             self.creator_id = pid
         self.add_event(None, {"e": "join", "n": name})
-        p.profile["stats"]["best_depth"] = max(int(p.profile["stats"].get("best_depth", 0)), room.depth)
+        p.stats["best_depth"] = max(int(p.stats.get("best_depth", 0)), room.depth)
         self.profiles.mark_dirty(name)
         return p
 
@@ -227,8 +270,7 @@ class World:
         for p in self.players.values():
             p.profile["coins"] = int(p.coins)
             p.profile["energy"] = int(p.energy)
-            stats = p.profile["stats"]
-            stats["play_seconds"] = float(stats.get("play_seconds", 0.0)) + dt
+            p.stats["play_seconds"] = float(p.stats.get("play_seconds", 0.0)) + dt
             self.profiles.mark_dirty(p.name)
 
     # ------------------------------------------------------------------
@@ -241,6 +283,12 @@ class World:
         mtype = data.get("t")
         if mtype == "in":
             self._handle_input(p, data)
+        elif mtype == "drop":
+            try:
+                slot = int(data.get("slot", -1))
+            except (TypeError, ValueError):
+                slot = -1
+            combat.drop_weapon(self, p, slot)
         elif mtype == "admin":
             self._handle_admin(p, data)
 
@@ -262,10 +310,22 @@ class World:
             p.press_super = True
         if data.get("use"):
             p.press_use = True
-        if data.get("swap"):
-            p.press_swap = True
         if data.get("item"):
             p.press_item = True
+        if data.get("slot") is not None:
+            try:
+                slot = int(data.get("slot"))
+            except (TypeError, ValueError):
+                slot = -1
+            if 0 <= slot < WEAPON_SLOTS:
+                p.press_slot = slot
+        if data.get("cycle") is not None:
+            try:
+                cyc = int(data.get("cycle"))
+            except (TypeError, ValueError):
+                cyc = 0
+            if cyc:
+                p.press_cycle += max(-3, min(3, cyc))
 
     def _handle_admin(self, p: Player, data: dict) -> None:
         if p.id != self.creator_id:
@@ -276,6 +336,20 @@ class World:
             self.reset_floor(announce=True)
         elif cmd == "set_player":
             self._admin_set_player(p, data)
+        elif cmd == "set_difficulty":
+            self._admin_set_difficulty(p, data)
+
+    def _admin_set_difficulty(self, admin: Player, data: dict) -> None:
+        try:
+            value = int(data.get("value"))
+        except (TypeError, ValueError):
+            return
+        max_d = int(self.cfg["scaling"]["difficulty_max"])
+        value = max(0, min(max_d, value))
+        if value == self.difficulty:
+            return
+        self.difficulty = value
+        self.add_event(None, {"e": "toast", "m": f"Сложность: {value}"})
 
     def _admin_set_player(self, admin: Player, data: dict) -> None:
         try:
@@ -317,7 +391,7 @@ class World:
                 pass
         if "energy" in data and data["energy"] is not None:
             try:
-                cap = int(self.cfg["economy"]["energy_cap"])
+                cap = class_energy_cap(self.cfg, target.cls)
                 target.energy = max(0, min(cap, int(round(float(data["energy"])))))
                 changed = True
             except (TypeError, ValueError):
@@ -348,8 +422,11 @@ class World:
                 p.ability_cd = max(0.0, p.ability_cd - dt)
             if p.downed:
                 p.press_ability = p.press_super = False
-                p.press_use = p.press_swap = p.press_item = False
+                p.press_use = p.press_item = False
+                p.press_slot = -1
+                p.press_cycle = 0
                 p.in_fire = False
+                p.swing = None
                 continue
             # armor regeneration
             if (self.time - p.last_damage_time >= float(armor_cfg["regen_delay"])
@@ -381,9 +458,14 @@ class World:
             if p.press_super:
                 p.press_super = False
                 combat.use_super(self, p)
-            if p.press_swap:
-                p.press_swap = False
-                p.slot = 1 - p.slot
+            if p.press_cycle:
+                cyc = p.press_cycle
+                p.press_cycle = 0
+                combat.cycle_slot(self, p, cyc)
+            if p.press_slot >= 0:
+                slot = p.press_slot
+                p.press_slot = -1
+                combat.select_slot(self, p, slot)
             if p.press_item:
                 p.press_item = False
                 combat.use_item(self, p)
@@ -392,6 +474,7 @@ class World:
                 combat.interact(self, p)
             if p.in_fire:
                 combat.try_fire(self, p)
+            combat.tick_swings(self, p)
             combat.tick_supers(self, p)
 
         if self.phase != "playing":
@@ -427,6 +510,14 @@ class World:
             if room.type == "enemy" and room.combat_started and not room.cleared:
                 spawn.update_waves(self, room, dt)
 
+        # bounds safety: periodically rescue entities that escaped the arena
+        check_interval = float(world_cfg.get("bounds_check_interval", 0.0))
+        if check_interval > 0.0:
+            self._bounds_timer += dt
+            if self._bounds_timer >= check_interval:
+                self._bounds_timer = 0.0
+                self._rescue_out_of_bounds()
+
         # 4. revives
         revive_range = float(world_cfg["revive_range"])
         revive_time = float(world_cfg["revive_time"])
@@ -457,6 +548,37 @@ class World:
         self.floor.unload_distant(self.players.values())
         self._sync_profiles(dt)
 
+    def _rescue_out_of_bounds(self) -> None:
+        """Move players/enemies whose hitbox left the arena or entered solid walls."""
+        world_cfg = self.cfg["world"]
+        player_half = float(world_cfg["player_radius"])
+        hitbox = float(world_cfg["enemy_hitbox_factor"])
+        margin = float(world_cfg.get("teleport_edge_margin", 0.0))
+        for room in list(self.floor.rooms.values()):
+            for p in list(self.players.values()):
+                if p.room_id != room.id:
+                    continue
+                if room_utils.fits_circle_box(room, p.x, p.y, player_half, room.locked):
+                    continue
+                nx, ny = room_utils.safe_position(room, p.x, p.y, player_half, room.locked)
+                if not room_utils.fits_circle_box(room, nx, ny, player_half, room.locked):
+                    nx, ny = room_utils.random_floor_pos(
+                        self.rng, room, half=player_half, margin=margin
+                    )
+                p.x, p.y = nx, ny
+                self.add_event(room.id, {"e": "tp", "x": round(nx, 2), "y": round(ny, 2)})
+            for e in list(room.enemies):
+                half = e.radius * hitbox
+                if room_utils.fits_circle_box(room, e.x, e.y, half, room.locked):
+                    continue
+                nx, ny = room_utils.safe_position(room, e.x, e.y, half, room.locked)
+                if not room_utils.fits_circle_box(room, nx, ny, half, room.locked):
+                    nx, ny = room_utils.random_floor_pos(
+                        self.rng, room, half=half, margin=margin
+                    )
+                e.x, e.y = nx, ny
+                self.add_event(room.id, {"e": "tp", "x": round(nx, 2), "y": round(ny, 2)})
+
     # ------------------------------------------------------------------
     # room transitions
     # ------------------------------------------------------------------
@@ -481,7 +603,7 @@ class World:
         old_id = room.id
         p.room_id = target.id
         p.x, p.y = x, y
-        p.profile["stats"]["best_depth"] = max(int(p.profile["stats"].get("best_depth", 0)), target.depth)
+        p.stats["best_depth"] = max(int(p.stats.get("best_depth", 0)), target.depth)
         target.visited = True
         if not target.spawned:
             if target.type == "safe":
@@ -504,8 +626,8 @@ class World:
                 transition = {"from": old_id, "dir": tr_dir}
             q.room_id = target.id
             q.x, q.y = positions[i % len(positions)]
-            q.profile["stats"]["best_depth"] = max(
-                int(q.profile["stats"].get("best_depth", 0)), target.depth
+            q.stats["best_depth"] = max(
+                int(q.stats.get("best_depth", 0)), target.depth
             )
             pending.append((q, transition))
         target.visited = True
@@ -532,7 +654,7 @@ class World:
             p.room_id = dest.id
             p.x, p.y = positions[p.id % len(positions)]
             p.revive_progress = 0.0
-            p.profile["stats"]["best_depth"] = max(int(p.profile["stats"].get("best_depth", 0)), dest.depth)
+            p.stats["best_depth"] = max(int(p.stats.get("best_depth", 0)), dest.depth)
             self.queue_room(p)
 
     def _check_defeat(self) -> None:

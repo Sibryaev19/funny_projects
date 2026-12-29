@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>skins.js preview</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b1019; color: #dfe7f4; font-family: system-ui, sans-serif; }
+  #wrap { padding: 14px 18px 24px; }
+  h1 { font-size: 16px; margin: 0 0 10px; font-weight: 700; letter-spacing: 0.4px; }
+  h2 { font-size: 13px; margin: 14px 0 6px; color: #93a6c4; font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+  .cell { background: #111a29; border: 1px solid #22314a; border-radius: 8px; padding: 4px 4px 2px; text-align: center; }
+  .cell canvas { display: block; background: radial-gradient(circle at 50% 42%, #1b283d 0%, #121b2b 60%, #0e1522 100%); border-radius: 5px; }
+  .cell .lbl { font-size: 10px; color: #9fb2ce; padding: 2px 0 1px; }
+  .card { width: 72px; height: 72px; padding: 0; border: 2px solid #243149; border-radius: 8px; background: #0d1420; }
+  .hero canvas { width: 150px; height: 180px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>skins.js — chibi preview</h1>
+  <h2>Line-up (r = 60)</h2>
+  <div class="row" id="heroes"></div>
+  <h2>Class cards 72×72 (r = 21.6, like ui.js)</h2>
+  <div class="row" id="cards"></div>
+  <h2>Animations (r = 30)</h2>
+  <div id="anims"></div>
+  <h2>In-game size (r = 17.28) on 48px tiles</h2>
+  <div class="row" id="ingame"></div>
+  <h2>Close-up states (r = 52)</h2>
+  <div id="zoom"></div>
+  <h2>Fallback &amp; misc (r = 30)</h2>
+  <div class="row" id="misc"></div>
+  <h2>Weapons (r = 30)</h2>
+  <div class="row" id="weapons"></div>
+</div>
+<script type="module">
+import { drawChibi } from '../../static/js/skins.js';
+
+const cfg = await (await fetch('../../config.json')).json();
+const classes = cfg.classes;
+const keys = Object.keys(classes);
+
+function makeCell(container, w, h, label, drawFn, cls = 'cell') {
+  const d = document.createElement('div');
+  d.className = cls;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  d.appendChild(cv);
+  if (label) {
+    const l = document.createElement('div');
+    l.className = 'lbl'; l.textContent = label;
+    d.appendChild(l);
+  }
+  container.appendChild(d);
+  const c = cv.getContext('2d');
+  drawFn(c, w, h);
+  return d;
+}
+
+function drawFloor(c, w, h) {
+  c.fillStyle = '#141d2a';
+  c.fillRect(0, 0, w, h);
+  c.strokeStyle = 'rgba(255,255,255,0.04)';
+  c.lineWidth = 1;
+  for (let x = 0; x < w; x += 24) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+  for (let y = 0; y < h; y += 24) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+}
+
+// --- heroes r=60 ---
+for (const k of keys) {
+  const cls = classes[k];
+  makeCell(document.getElementById('heroes'), 150, 180, `${cls.name} · ${cls.skin.shape}`, (c, w, h) => {
+    c.fillStyle = '#111a29'; c.fillRect(0, 0, w, h);
+    drawChibi(c, w / 2, h / 2 + 16, 60, cls, { aim: 0, time: 0.4 });
+  });
+}
+
+// --- class cards 72x72 r=21.6 ---
+for (const k of keys) {
+  const cls = classes[k];
+  const cell = makeCell(document.getElementById('cards'), 72, 72, '', (c, w, h) => {
+    const bg = c.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2);
+    bg.addColorStop(0, 'rgba(80,100,150,0.28)');
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = bg; c.fillRect(0, 0, w, h);
+    drawChibi(c, w / 2, h / 2 + 2, w * 0.3, cls, { aim: 0, time: 0.4 });
+  });
+  cell.classList.add('card');
+  cell.title = cls.name;
+}
+
+// --- animations r=30, 4 rows ---
+const animStates = [
+  ['idle t=.4', { aim: 0, time: 0.4 }, null],
+  ['idle blink', { aim: 0, time: 0.075 }, null],
+  ['run', { aim: 0, time: 0.35, moving: true }, null],
+  ['dash', { aim: 0, time: 0.12, dashing: true }, null],
+  ['dash up', { aim: -Math.PI / 2, time: 0.2, dashing: true }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['atk sword', { aim: 0, time: 0.2, attack: 0.85 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['atk gun', { aim: 0, time: 0.2, attack: 0.75 }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['atk rocket', { aim: 0, time: 0.2, attack: 0.7 }, { kind: 'rocket', color: '#ff6b6b', name: 'Ракетница' }],
+  ['atk staff', { aim: 0, time: 0.2, attack: 0.7 }, { kind: 'gun', color: '#c792ea', name: 'Посох' }],
+  ['run gun', { aim: 0, time: 0.62, moving: true }, { kind: 'gun', color: '#ff8b5c', name: 'Дробовик' }],
+  ['downed', { aim: 0, time: 0.3, downed: true }, null],
+  ['invuln', { aim: 0.5, time: 0.1, invuln: true }, null],
+  ['super', { aim: 0, time: 0.4, superActive: true }, null],
+  ['super+sword', { aim: 0, time: 0.4, superActive: true, attack: 0.5 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['aim left', { aim: Math.PI, time: 0.4 }, { kind: 'gun', color: '#7be0ff', name: 'Снайперка' }],
+  ['aim up', { aim: -Math.PI / 2, time: 0.4 }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+];
+for (const k of keys) {
+  const h = document.createElement('div');
+  h.style.cssText = 'font-size:11px;color:#c9d6ea;margin:8px 0 3px;font-weight:600';
+  h.textContent = classes[k].name;
+  document.getElementById('anims').appendChild(h);
+  const row = document.createElement('div');
+  row.className = 'row';
+  document.getElementById('anims').appendChild(row);
+  for (const [name, opts, w] of animStates) {
+    const cls = classes[k];
+    makeCell(row, 96, 112, name, (c, cw, ch) => {
+      c.fillStyle = '#111a29'; c.fillRect(0, 0, cw, ch);
+      drawChibi(c, cw / 2, ch / 2 + 8, 30, cls, { ...opts, weapon: w });
+    });
+  }
+}
+
+// --- in-game size 48 tile, r=17.28 ---
+const gameStates = [
+  ['idle', { aim: 0.3, time: 0.4 }, null],
+  ['run', { aim: 0, time: 0.35, moving: true }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['run L', { aim: Math.PI, time: 0.5, moving: true }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['atk', { aim: 0, time: 0.2, attack: 0.8 }, { kind: 'gun', color: '#ff8b5c', name: 'Дробовик' }],
+  ['dash', { aim: 0, time: 0.1, dashing: true }, null],
+  ['downed', { aim: 0, time: 0.2, downed: true }, null],
+  ['invuln', { aim: 0, time: 0.1, invuln: true }, null],
+  ['super', { aim: 0, time: 0.4, superActive: true }, { kind: 'gun', color: '#c792ea', name: 'Посох' }],
+];
+for (const k of keys) {
+  for (const [name, opts, w] of gameStates) {
+    const cls = classes[k];
+    makeCell(document.getElementById('ingame'), 96, 84, name, (c, cw, ch) => {
+      drawFloor(c, cw, ch);
+      drawChibi(c, cw / 2, ch / 2 + 4, 17.28, cls, { ...opts, weapon: w });
+    });
+  }
+}
+
+// --- close-up states r=52 ---
+const zoomStates = [
+  ['idle', { aim: 0, time: 0.4 }, null],
+  ['moving', { aim: 0, time: 0.35, moving: true }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['dashing', { aim: 0, time: 0.12, dashing: true }, null],
+  ['attack 1.0', { aim: 0, time: 0.2, attack: 1.0 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['attack 0.6', { aim: 0, time: 0.2, attack: 0.6 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['downed', { aim: 0, time: 0.3, downed: true }, null],
+  ['invuln', { aim: 0.3, time: 0.1, invuln: true }, null],
+  ['super atk', { aim: 0, time: 0.4, superActive: true, attack: 0.5 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+];
+for (const k of keys) {
+  const h = document.createElement('div');
+  h.style.cssText = 'font-size:11px;color:#c9d6ea;margin:8px 0 3px;font-weight:600';
+  h.textContent = classes[k].name;
+  document.getElementById('zoom').appendChild(h);
+  const row = document.createElement('div');
+  row.className = 'row';
+  document.getElementById('zoom').appendChild(row);
+  for (const [name, opts, w] of zoomStates) {
+    makeCell(row, 190, 170, name, (c, cw, ch) => {
+      c.fillStyle = '#111a29'; c.fillRect(0, 0, cw, ch);
+      drawChibi(c, cw / 2, ch / 2 + 10, 50, classes[k], { ...opts, weapon: w });
+    });
+  }
+}
+
+// --- fallback & misc r=30 ---
+const miscStates = [
+  ['no skin (name)', { name: 'Рыцарь' }, { aim: 0, time: 0.4 }, null],
+  ['generic', { name: 'Без скина' }, { aim: 0, time: 0.4 }, null],
+  ['generic atk', { skin: { body: '#b08cff', accent: '#ffb347', shape: 'mystery' } }, { aim: 0, time: 0.2, attack: 0.9 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['punch 1.0', { name: 'Стрелок', skin: classes.ranger.skin }, { aim: 0, time: 0.2, attack: 1.0 }, null],
+  ['punch up', { name: 'Медик', skin: classes.medic.skin }, { aim: -Math.PI / 2, time: 0.2, attack: 1.0 }, null],
+  ['gun down', { name: 'Маг', skin: classes.mage.skin }, { aim: Math.PI / 2, time: 0.4 }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['gun down atk', { name: 'Маг', skin: classes.mage.skin }, { aim: Math.PI / 2, time: 0.2, attack: 0.9 }, { kind: 'gun', color: '#ffd866', name: 'Пистолет' }],
+  ['sword up atk', { name: 'Рыцарь', skin: classes.knight.skin }, { aim: -Math.PI / 2, time: 0.2, attack: 0.8 }, { kind: 'melee', color: '#dfe6ee', name: 'Меч' }],
+  ['all flags', { name: 'Стрелок', skin: classes.ranger.skin }, { aim: 0.4, time: 0.35, moving: true, dashing: true, invuln: true, superActive: true, attack: 0.5 }, { kind: 'rocket', color: '#ff6b6b', name: 'Ракетница' }],
+  ['downed super', { name: 'Медик', skin: classes.medic.skin }, { aim: Math.PI, time: 0.3, downed: true, superActive: true }, null],
+];
+for (const [label, cls, opts, w] of miscStates) {
+  makeCell(document.getElementById('misc'), 124, 118, label, (c, cw, ch) => {
+    c.fillStyle = '#111a29'; c.fillRect(0, 0, cw, ch);
+    drawChibi(c, cw / 2, ch / 2 + 8, 30, cls, { ...opts, weapon: w });
+  });
+}
+
+// --- weapons showcase r=30 ---
+const weaponIds = Object.keys(cfg.weapons);
+for (const wid of weaponIds) {
+  const w = cfg.weapons[wid];
+  const descriptor = { kind: w.kind, color: w.color, name: w.name };
+  const cls = classes[wid === 'staff' || wid === 'frost_staff' ? 'mage' : (w.kind === 'melee' ? 'knight' : (wid === 'rocket' ? 'ranger' : 'medic'))];
+  makeCell(document.getElementById('weapons'), 120, 110, w.name, (c, cw, ch) => {
+    c.fillStyle = '#111a29'; c.fillRect(0, 0, cw, ch);
+    drawChibi(c, cw / 2, ch / 2 + 8, 30, cls, { aim: 0, time: 0.3, weapon: descriptor });
+  });
+  makeCell(document.getElementById('weapons'), 120, 110, `${w.name} · выстрел`, (c, cw, ch) => {
+    c.fillStyle = '#111a29'; c.fillRect(0, 0, cw, ch);
+    drawChibi(c, cw / 2, ch / 2 + 8, 30, cls, { aim: 0, time: 0.3, attack: 0.8, weapon: descriptor });
+  });
+}
+</script>
+</body>
+</html>

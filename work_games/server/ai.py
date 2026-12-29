@@ -268,6 +268,71 @@ def _boss_cd(e: Enemy, cfg: dict, ability: dict) -> float:
     return float(ability["cooldown"]) * mult
 
 
+def _summon_count(world, room, e, summon, cfg) -> int:
+    """How many minions this summon may spawn.
+
+    There is no total cap: minions keep coming in batches, but at most
+    `boss_common.max_minions` of them may be alive at once.
+    """
+    wanted = int(summon.get("count", 0))
+    if wanted <= 0:
+        return 0
+    alive_minions = sum(1 for x in room.enemies if not x.is_boss)
+    max_minions = int(cfg["boss_common"].get("max_minions", 5))
+    wanted = min(wanted, max(0, max_minions - alive_minions))
+    room_cap = int(cfg["world"]["limits"]["max_room_alive"])
+    wanted = min(wanted, max(0, room_cap - len(room.enemies)))
+    global_cap = int(cfg["world"]["limits"]["max_active_enemies"])
+    active = sum(len(r.enemies) for r in world.floor.rooms.values())
+    wanted = min(wanted, max(0, global_cap - active))
+    return wanted
+
+
+def _boss_try_summon(world, room, e, entry, cds, cfg) -> None:
+    """Shared boss summon: spawns minions on floor positions clear of walls/players."""
+    if cds.get("summon", 1e9) > 0:
+        return
+    summon = entry.get("summon")
+    if not isinstance(summon, dict):
+        return
+    cds["summon"] = _boss_cd(e, cfg, summon)
+    count = _summon_count(world, room, e, summon, cfg)
+    if count <= 0:
+        return
+    enemy_entry = cfg["enemies"].get(summon["enemy"], {})
+    minion_half = float(enemy_entry.get("radius", 0.4)) * float(cfg["world"]["enemy_hitbox_factor"])
+    margin = float(cfg["world"].get("teleport_edge_margin", 0.0))
+    placed = [(e.x, e.y)]
+    placed += [(q.x, q.y) for q in world.players.values()
+               if q.room_id == room.id and not q.downed]
+    for _ in range(count):
+        x, y = room_utils.random_floor_pos(
+            world.rng, room, avoid=placed, min_dist=1.2,
+            half=minion_half, margin=margin,
+        )
+        if spawn_mod.spawn_enemy(world, room, summon["enemy"], x, y) is not None:
+            placed.append((x, y))
+
+
+def _boss_try_phase2_ring(world, room, e, entry, cds, cfg) -> None:
+    """Radial bullet burst that every boss gains in phase 2."""
+    if e.phase != 2:
+        return
+    ring = entry.get("phase2_ring")
+    if not isinstance(ring, dict):
+        return
+    if cds.get("phase2_ring", 1e9) > 0:
+        return
+    cds["phase2_ring"] = _boss_cd(e, cfg, ring)
+    count = max(1, int(ring["count"]))
+    for i in range(count):
+        ang = math.tau * i / count
+        proj = {"speed": ring["speed"], "damage": ring["damage"],
+                "radius": ring["radius"], "color": ring["color"],
+                "lifetime": ring.get("lifetime", 3.0)}
+        _enemy_bullet(world, room, e, ang, proj)
+
+
 def _boss_slime_king(world, room, e, target, dt, cfg):
     entry = cfg["bosses"][e.kind]
     cds = _boss_common_phase(world, room, e, cfg, dt)
@@ -305,17 +370,8 @@ def _boss_slime_king(world, room, e, target, dt, cfg):
             proj = {"speed": ring["speed"], "damage": ring["damage"],
                     "radius": ring["radius"], "color": ring["color"], "lifetime": ring.get("lifetime", 3.0)}
             _enemy_bullet(world, room, e, ang, proj)
-    if cds.get("summon", 1e9) <= 0:
-        summon = entry["summon"]
-        cds["summon"] = _boss_cd(e, cfg, summon)
-        for i in range(int(summon["count"])):
-            ang = math.tau * i / max(1, int(summon["count"])) + world.rng.random()
-            x = e.x + math.cos(ang) * (e.radius + 0.8)
-            y = e.y + math.sin(ang) * (e.radius + 0.8)
-            tx, ty = int(math.floor(x)), int(math.floor(y))
-            if not (0 <= tx < room.w and 0 <= ty < room.h and room.rows[ty][tx] == "0"):
-                x, y = e.x, e.y
-            spawn_mod.spawn_enemy(world, room, summon["enemy"], x, y)
+    _boss_try_phase2_ring(world, room, e, entry, cds, cfg)
+    _boss_try_summon(world, room, e, entry, cds, cfg)
 
 
 def _boss_necromancer(world, room, e, target, dt, cfg):
@@ -346,18 +402,17 @@ def _boss_necromancer(world, room, e, target, dt, cfg):
             for i in range(count):
                 off = -spread / 2 + spread * i / (count - 1)
                 _enemy_bullet(world, room, e, base + off, proj)
-    if cds.get("summon", 1e9) <= 0:
-        summon = entry["summon"]
-        cds["summon"] = _boss_cd(e, cfg, summon)
-        for i in range(int(summon["count"])):
-            x, y = room_utils.random_floor_pos(world.rng, room, avoid=[(e.x, e.y)], min_dist=1.5)
-            spawn_mod.spawn_enemy(world, room, summon["enemy"], x, y)
+    _boss_try_phase2_ring(world, room, e, entry, cds, cfg)
+    _boss_try_summon(world, room, e, entry, cds, cfg)
     if cds.get("teleport", 1e9) <= 0:
         tp = entry["teleport"]
         cds["teleport"] = _boss_cd(e, cfg, tp)
         avoid = [(p.x, p.y) for p in world.players.values() if p.room_id == room.id and not p.downed]
+        half = e.radius * float(cfg["world"]["enemy_hitbox_factor"])
+        margin = float(cfg["world"].get("teleport_edge_margin", 0.0))
         x, y = room_utils.random_floor_pos(world.rng, room, avoid=avoid,
-                                           min_dist=float(tp.get("min_dist", 2.5)))
+                                           min_dist=float(tp.get("min_dist", 2.5)),
+                                           half=half, margin=margin)
         e.x, e.y = x, y
         world.add_event(room.id, {"e": "tp", "x": x, "y": y})
 
@@ -366,7 +421,6 @@ def _boss_golem(world, room, e, target, dt, cfg):
     entry = cfg["bosses"][e.kind]
     cds = _boss_common_phase(world, room, e, cfg, dt)
     speed = _boss_speed(e, cfg)
-    bc = cfg["boss_common"]
     if e.ai_state == 1:  # charge windup
         e.ai_timer -= dt
         if e.ai_timer <= 0:
@@ -391,7 +445,6 @@ def _boss_golem(world, room, e, target, dt, cfg):
             e.ai_state = 0
         return
     if target is not None:
-        speed_mult = float(bc["phase2_speed_mult"]) if e.phase == 2 else 1.0
         _move_towards(world, room, e, target.x, target.y, speed, dt, e.radius + 0.4)
         _contact(world, room, e, target, cfg)
         dx, dy = target.x - e.x, target.y - e.y
@@ -409,12 +462,20 @@ def _boss_golem(world, room, e, target, dt, cfg):
             e.ai_timer = float(slam["windup"])
             world.add_event(room.id, {"e": "telegraph", "x": e.x, "y": e.y,
                                       "r": float(slam["radius"]), "t": float(slam["windup"])})
-    if e.phase == 2 and cds.get("phase2_ring", 1e9) <= 0:
-        ring = entry["phase2_ring"]
-        cds["phase2_ring"] = _boss_cd(e, cfg, ring)
-        count = max(1, int(ring["count"]))
-        for i in range(count):
-            ang = math.tau * i / count
-            proj = {"speed": ring["speed"], "damage": ring["damage"], "radius": ring["radius"],
-                    "color": ring["color"], "lifetime": ring.get("lifetime", 3.0)}
-            _enemy_bullet(world, room, e, ang, proj)
+        if cds.get("rock", 1e9) <= 0:
+            rock = entry["rock"]
+            cds["rock"] = _boss_cd(e, cfg, rock)
+            base = math.atan2(dy, dx)
+            count = max(1, int(rock.get("count", 1)))
+            spread = math.radians(float(rock.get("spread_deg", 0.0)))
+            proj = {"speed": rock["speed"], "damage": rock["damage"],
+                    "radius": rock["radius"], "color": rock["color"],
+                    "lifetime": rock.get("lifetime", 2.5)}
+            if count <= 1:
+                _enemy_bullet(world, room, e, base, proj)
+            else:
+                for i in range(count):
+                    off = -spread / 2 + spread * i / (count - 1)
+                    _enemy_bullet(world, room, e, base + off, proj)
+    _boss_try_phase2_ring(world, room, e, entry, cds, cfg)
+    _boss_try_summon(world, room, e, entry, cds, cfg)

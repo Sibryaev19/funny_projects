@@ -93,7 +93,12 @@ export function resetVisitedRooms() {
 }
 
 export function parseRoom(msg) {
-  const solid = msg.rows.map((row) => Array.from(row, (ch) => ch === '1'));
+  const tiles = msg.rows.map((row) => Array.from(row));
+  const solid = tiles.map((row) => row.map((ch) => ch !== '0'));
+  const blockHp = new Map();
+  for (const b of msg.blocks || []) {
+    blockHp.set(`${b.x},${b.y}`, { hp: Number(b.hp), mhp: Number(b.mhp) });
+  }
   const doors = new Set(msg.doors || []);
   const doorTiles = new Set();
   const mx = Math.floor(msg.w / 2);
@@ -113,7 +118,9 @@ export function parseRoom(msg) {
     depth: msg.depth,
     w: msg.w,
     h: msg.h,
+    tiles,
     solid,
+    blockHp,
     doors,
     doorTiles,
     locked: !!msg.locked,
@@ -121,6 +128,24 @@ export function parseRoom(msg) {
     cleared: !!msg.cleared,
     neighbors: msg.neighbors || [],
   };
+}
+
+export function hitBlock(ev) {
+  if (!cs.room || !cs.room.blockHp) return;
+  const key = `${ev.tx},${ev.ty}`;
+  const cur = cs.room.blockHp.get(key);
+  cs.room.blockHp.set(key, { hp: Number(ev.hp), mhp: cur ? cur.mhp : Number(ev.hp) });
+}
+
+export function breakBlock(ev) {
+  if (!cs.room) return;
+  const tx = Number(ev.tx);
+  const ty = Number(ev.ty);
+  if (tx >= 0 && ty >= 0 && tx < cs.room.w && ty < cs.room.h) {
+    cs.room.tiles[ty][tx] = '0';
+    cs.room.solid[ty][tx] = false;
+  }
+  if (cs.room.blockHp) cs.room.blockHp.delete(`${tx},${ty}`);
 }
 
 export function setRoom(msg) {

@@ -1,8 +1,15 @@
 // Canvas rendering: room, entities, skins, effects.
 import {
-  clsInfo, weaponInfo, itemInfo, enemyInfo, enemyColor, tileSize, pickupRange, roomDims,
+  clsInfo, weaponInfo, unarmedInfo, itemInfo, upgradeInfo, damageModsInfo,
+  enemyInfo, enemyColor, tileSize, pickupRange, roomDims,
 } from './content.js';
 import { drawChibi } from './skins.js';
+import { getBinding, keyLabel } from './keybinds.js';
+
+// Key hint for interactions, taken from the current key bindings.
+function useKey() {
+  return keyLabel(getBinding('use'));
+}
 
 let canvasEl = null;
 let ctx = null;
@@ -37,9 +44,14 @@ export function clearFx() {
   fx.tele.length = 0;
 }
 
-export function addSlash(x, y, ang, rg, arcDeg, color, life = 0.2) {
+export function addSlash(x, y, ang, rg, arcDeg, color, windup = 0, active = 0.14) {
+  const wu = Math.max(0, Number(windup) || 0);
+  const act = Math.max(0.01, Number(active) || 0.14);
+  const fade = 0.14;
+  const total = wu + act + fade;
   fx.slashes.push({
-    x, y, ang, rg, arc: (arcDeg * Math.PI) / 180, color, life, maxLife: life,
+    x, y, ang, rg, arc: (arcDeg * Math.PI) / 180, color,
+    windup: wu, active: act, fade, life: total, maxLife: total,
   });
 }
 
@@ -98,10 +110,13 @@ export function addEventFx(ev, cs) {
       break;
     }
     case 'slash': {
-      const w = weaponInfo(ev.w);
-      addSlash(ev.x, ev.y, ev.a, ev.rg, ev.arc, (w && w.color) || '#e8f0ff', 0.2);
-      addParticles(ev.x + Math.cos(ev.a) * ev.rg * 0.7, ev.y + Math.sin(ev.a) * ev.rg * 0.7,
-        (w && w.color) || '#e8f0ff', 3, 1.6, 0.16);
+      const w = ev.w === 'unarmed' ? unarmedInfo() : weaponInfo(ev.w);
+      const col = (w && w.color) || '#e8f0ff';
+      const p = (Number.isFinite(ev.x) && Number.isFinite(ev.y))
+        ? { x: ev.x, y: ev.y } : posOf(ev.id);
+      addSlash(p.x, p.y, ev.a, ev.rg, ev.arc, col, ev.wu || 0, ev.act || 0.14);
+      addParticles(p.x + Math.cos(ev.a) * ev.rg * 0.7, p.y + Math.sin(ev.a) * ev.rg * 0.7,
+        col, 3, 1.6, 0.16);
       if (ev.id === cs.myId) cs.attackPulse = 1;
       break;
     }
@@ -146,6 +161,22 @@ export function addEventFx(ev, cs) {
       addRing(ev.x, ev.y, 0.1, 1.0, '#9b6bff', 0.35, 3);
       addParticles(ev.x, ev.y, '#b48cff', 8, 2.4, 0.4);
       break;
+    case 'upgrade_drop': {
+      const up = upgradeInfo(ev.u);
+      const col = (up && up.color) || '#ffe066';
+      addRing(ev.x, ev.y, 0.1, 0.9, col, 0.4, 3);
+      addParticles(ev.x, ev.y, col, 10, 2.4, 0.5);
+      break;
+    }
+    case 'upgrade': {
+      const up = upgradeInfo(ev.u);
+      const col = (up && up.color) || '#ffe066';
+      const p = posOf(ev.id);
+      addRing(p.x, p.y, 0.2, 1.4, col, 0.5, 4);
+      addParticles(p.x, p.y, col, 12, 2.8, 0.5);
+      addText(p.x, p.y - 0.9, (up && up.name) || 'Улучшение', col, 0.9, 16);
+      break;
+    }
     case 'chest':
       addParticles(ev.x, ev.y, '#ffd166', 9, 2.2, 0.5);
       break;
@@ -165,6 +196,28 @@ export function addEventFx(ev, cs) {
     case 'room_clear':
       addParticles(12, 7, '#ffe066', 16, 4.0, 0.8);
       break;
+    case 'block_hit':
+      addParticles(ev.x, ev.y, '#c98d4a', 3, 1.8, 0.22);
+      addText(ev.x, ev.y - 0.3, String(Math.round(Number(ev.hp) || 0)), '#d9b07a', 0.5, 12);
+      break;
+    case 'block_break':
+      addParticles(ev.x, ev.y, '#c98d4a', 10, 3.0, 0.5);
+      addParticles(ev.x, ev.y, '#6b4526', 6, 2.2, 0.45);
+      addRing(ev.x, ev.y, 0.1, 0.7, '#d9b07a', 0.25, 2);
+      break;
+    case 'mod_drop':
+      addRing(ev.x, ev.y, 0.1, 0.8, '#ff8a5c', 0.4, 3);
+      addParticles(ev.x, ev.y, '#ff8a5c', 8, 2.2, 0.45);
+      break;
+    case 'damage_mod': {
+      const p = posOf(ev.id);
+      const dm = damageModsInfo();
+      const col = (dm && dm.color) || '#ff8a5c';
+      addRing(p.x, p.y, 0.2, 1.3, col, 0.45, 4);
+      addParticles(p.x, p.y, col, 10, 2.6, 0.45);
+      addText(p.x, p.y - 0.9, `УРОН +${ev.b || 0}`, col, 0.9, 15);
+      break;
+    }
     default:
       break;
   }
@@ -355,12 +408,66 @@ function drawRoom(c, room, locked) {
   c.fillStyle = grad;
   c.fillRect(0, 0, W, H);
 
-  // walls / obstacles
+  // walls / obstacles / arena blocks
   for (let y = 0; y < room.h; y++) {
     for (let x = 0; x < room.w; x++) {
       if (!room.solid[y][x]) continue;
       const px = x * T;
       const py = y * T;
+      const ch = room.tiles && room.tiles[y] ? room.tiles[y][x] : '1';
+      if (ch === '2') {
+        // destructible wooden crate: cracks grow as its HP drops
+        c.fillStyle = '#6b4526';
+        roundRect(c, px + 4, py + 4, T - 8, T - 8, 6);
+        c.fill();
+        c.strokeStyle = '#3b2412';
+        c.lineWidth = 3;
+        c.stroke();
+        c.fillStyle = '#8a5c33';
+        c.fillRect(px + 8, py + 8, T - 16, T * 0.2);
+        c.strokeStyle = 'rgba(255,220,160,0.25)';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(px + 8, py + T - 10);
+        c.lineTo(px + T - 8, py + 10);
+        c.moveTo(px + 8, py + 10);
+        c.lineTo(px + T - 8, py + T - 10);
+        c.stroke();
+        const hp = room.blockHp && room.blockHp.get(`${x},${y}`);
+        const frac = hp && hp.mhp > 0 ? Math.max(0, Math.min(1, hp.hp / hp.mhp)) : 1;
+        if (frac < 0.99) {
+          c.strokeStyle = 'rgba(20,10,5,0.75)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.moveTo(px + T * 0.25, py + T * 0.3);
+          c.lineTo(px + T * 0.45, py + T * 0.55);
+          c.lineTo(px + T * 0.32, py + T * 0.72);
+          if (frac < 0.6) {
+            c.moveTo(px + T * 0.68, py + T * 0.25);
+            c.lineTo(px + T * 0.55, py + T * 0.5);
+            c.lineTo(px + T * 0.72, py + T * 0.78);
+          }
+          c.stroke();
+        }
+        continue;
+      }
+      if (ch === '3') {
+        // indestructible arena block (stone pillar)
+        c.fillStyle = '#2f2738';
+        roundRect(c, px + 3, py + 3, T - 6, T - 6, 5);
+        c.fill();
+        c.strokeStyle = theme.accent || '#8b7a9c';
+        c.lineWidth = 2.5;
+        c.stroke();
+        c.fillStyle = theme.wallTop;
+        roundRect(c, px + 8, py + 8, T - 16, T - 16, 3);
+        c.fill();
+        c.fillStyle = 'rgba(0,0,0,0.35)';
+        c.fillRect(px + 8, py + T - 14, T - 16, 6);
+        c.fillStyle = 'rgba(255,255,255,0.12)';
+        c.fillRect(px + 10, py + 10, T - 20, 3);
+        continue;
+      }
       c.fillStyle = theme.wall;
       c.fillRect(px, py, T, T);
       c.fillStyle = theme.wallTop;
@@ -861,7 +968,7 @@ function drawPickups(c, cs, pickups) {
       c.lineTo(px + T * 0.16, py - T * 0.14 + bob);
       c.stroke();
       if (w && nearSelf(cs, pk.x, pk.y, range)) {
-        labelBox(c, px, py - T * 0.42, [{ t: w.name, c: col }, { t: 'E — подобрать', c: '#9fb3cf' }]);
+        labelBox(c, px, py - T * 0.42, [{ t: w.name, c: col }, { t: `${useKey()} — подобрать`, c: '#9fb3cf' }]);
       }
     } else if (pk.k === 'item') {
       const it = itemInfo(pk.it);
@@ -877,7 +984,83 @@ function drawPickups(c, cs, pickups) {
       c.arc(px, py + bob, T * 0.12, 0, TAU);
       c.fill();
       if (it && nearSelf(cs, pk.x, pk.y, range)) {
-        labelBox(c, px, py - T * 0.4, [{ t: it.name, c: col }, { t: 'E — подобрать', c: '#9fb3cf' }]);
+        labelBox(c, px, py - T * 0.4, [{ t: it.name, c: col }, { t: `${useKey()} — подобрать`, c: '#9fb3cf' }]);
+      }
+    } else if (pk.k === 'upgrade') {
+      const up = upgradeInfo(pk.u);
+      const col = (up && up.color) || '#ffe066';
+      const pulse = 0.75 + 0.25 * Math.sin(timeSec * 5 + pk.id);
+      c.globalAlpha = 0.22 * pulse;
+      c.fillStyle = col;
+      c.beginPath();
+      c.arc(px, py + bob, T * 0.46, 0, TAU);
+      c.fill();
+      c.globalAlpha = 1;
+      c.fillStyle = 'rgba(10,14,22,0.9)';
+      roundRect(c, px - T * 0.3, py - T * 0.3 + bob, T * 0.6, T * 0.6, 10);
+      c.fill();
+      c.strokeStyle = col;
+      c.lineWidth = 2.5;
+      c.stroke();
+      // star / upgrade emblem
+      c.fillStyle = col;
+      c.beginPath();
+      c.moveTo(px, py + bob - T * 0.18);
+      c.lineTo(px + T * 0.07, py + bob - T * 0.04);
+      c.lineTo(px + T * 0.18, py + bob - T * 0.02);
+      c.lineTo(px + T * 0.1, py + bob + T * 0.08);
+      c.lineTo(px + T * 0.13, py + bob + T * 0.2);
+      c.lineTo(px, py + bob + T * 0.13);
+      c.lineTo(px - T * 0.13, py + bob + T * 0.2);
+      c.lineTo(px - T * 0.1, py + bob + T * 0.08);
+      c.lineTo(px - T * 0.18, py + bob - T * 0.02);
+      c.lineTo(px - T * 0.07, py + bob - T * 0.04);
+      c.closePath();
+      c.fill();
+      if (up && nearSelf(cs, pk.x, pk.y, range)) {
+        labelBox(c, px, py - T * 0.44, [
+          { t: up.name, c: col },
+          { t: up.desc || 'Улучшение команды', c: '#9fb3cf' },
+          { t: `${useKey()} — забрать всей команде`, c: '#9fb3cf' },
+        ]);
+      }
+    } else if (pk.k === 'damage') {
+      const dm = damageModsInfo();
+      const col = (dm && dm.color) || '#ff8a5c';
+      const amt = Number(pk.amt) || Number(dm && dm.bonus) || 0;
+      const pulse = 0.75 + 0.25 * Math.sin(timeSec * 5 + pk.id);
+      c.globalAlpha = 0.2 * pulse;
+      c.fillStyle = col;
+      c.beginPath();
+      c.arc(px, py + bob, T * 0.46, 0, TAU);
+      c.fill();
+      c.globalAlpha = 1;
+      c.fillStyle = 'rgba(10,14,22,0.9)';
+      roundRect(c, px - T * 0.3, py - T * 0.3 + bob, T * 0.6, T * 0.6, 9);
+      c.fill();
+      c.strokeStyle = col;
+      c.lineWidth = 2.5;
+      c.stroke();
+      // blade emblem with the flat "+N" bonus
+      c.fillStyle = col;
+      c.beginPath();
+      c.moveTo(px, py + bob - T * 0.19);
+      c.lineTo(px + T * 0.12, py + bob);
+      c.lineTo(px, py + bob + T * 0.19);
+      c.lineTo(px - T * 0.12, py + bob);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#140d12';
+      c.font = `800 ${Math.max(9, T * 0.17)}px "Segoe UI", system-ui, sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(`+${amt}`, px, py + bob + 0.5);
+      if (nearSelf(cs, pk.x, pk.y, range)) {
+        labelBox(c, px, py - T * 0.44, [
+          { t: (dm && dm.name) || 'Модификатор урона', c: col },
+          { t: `+${amt} к урону оружия (только вам, складывается)`, c: '#9fb3cf' },
+          { t: `${useKey()} — взять`, c: '#9fb3cf' },
+        ]);
       }
     }
     c.restore();
@@ -909,7 +1092,7 @@ function drawObjects(c, cs, objects) {
       c.beginPath();
       c.arc(px, py - T * 0.12, T * 0.08, 0, TAU);
       c.fill();
-      if (near && !used) labelBox(c, px, py - T * 0.55, [{ t: 'Сундук с оружием', c: '#ffd166' }, { t: 'E — открыть', c: '#9fb3cf' }]);
+      if (near && !used) labelBox(c, px, py - T * 0.55, [{ t: 'Сундук с оружием', c: '#ffd166' }, { t: `${useKey()} — открыть`, c: '#9fb3cf' }]);
     } else if (o.k === 'altar') {
       c.fillStyle = '#3a2f52';
       c.fillRect(px - T * 0.24, py - T * 0.05, T * 0.48, T * 0.38);
@@ -928,7 +1111,7 @@ function drawObjects(c, cs, objects) {
         c.fill();
         c.globalAlpha = 1;
       }
-      if (near && !used) labelBox(c, px, py - T * 0.58, [{ t: 'Алтарь', c: '#cdb3ff' }, { t: 'E — обменять монеты на супер-заряд', c: '#9fb3cf' }]);
+      if (near && !used) labelBox(c, px, py - T * 0.58, [{ t: 'Алтарь', c: '#cdb3ff' }, { t: `${useKey()} — обменять монеты на супер-заряд`, c: '#9fb3cf' }]);
     } else if (o.k === 'fountain') {
       c.fillStyle = used ? '#2b3944' : '#1f5b78';
       c.beginPath();
@@ -943,7 +1126,7 @@ function drawObjects(c, cs, objects) {
         c.ellipse(px, py, T * (0.16 + 0.1 * ((timeSec * 0.6) % 1)), T * (0.1 + 0.06 * ((timeSec * 0.6) % 1)), 0, 0, TAU);
         c.stroke();
       }
-      if (near && !used) labelBox(c, px, py - T * 0.42, [{ t: 'Фонтан', c: '#6bd5ff' }, { t: 'E — исцелить всех в комнате', c: '#9fb3cf' }]);
+      if (near && !used) labelBox(c, px, py - T * 0.42, [{ t: 'Фонтан', c: '#6bd5ff' }, { t: `${useKey()} — исцелить всех в комнате`, c: '#9fb3cf' }]);
     } else if (o.k === 'shop_offer') {
       const info = o.w ? weaponInfo(o.w) : itemInfo(o.it);
       const col = used ? '#4d5668' : ((info && info.color) || '#ffd166');
@@ -962,7 +1145,7 @@ function drawObjects(c, cs, objects) {
       c.textAlign = 'center';
       c.fillText(used ? 'продано' : `${o.price}`, px, py + T * 0.24);
       if (near && !used && info) {
-        labelBox(c, px, py - T * 0.46, [{ t: info.name, c: col }, { t: `E — купить за ${o.price}`, c: '#9fb3cf' }]);
+        labelBox(c, px, py - T * 0.46, [{ t: info.name, c: col }, { t: `${useKey()} — купить за ${o.price}`, c: '#9fb3cf' }]);
       }
     }
     c.restore();
@@ -1161,16 +1344,23 @@ function drawReticle(c, cs) {
   const m = cs.mouseWorld;
   if (!m) return;
   const T = tileSize();
-  if (m.x < 0 || m.y < 0 || m.x >= cs.room.w || m.y >= cs.room.h) return;
+  const room = cs.room;
+  // Keep aiming even when the cursor leaves the room: clamp the aim point to
+  // the room bounds so the reticle/sector stay visible at the edge.
+  const ax = Math.max(0, Math.min(room.w, m.x));
+  const ay = Math.max(0, Math.min(room.h, m.y));
   const sx = cs.pred.x + cs.corr.x;
   const sy = cs.pred.y + cs.corr.y;
   const you = cs.latest.you || {};
   const wid = you.weapons ? you.weapons[you.slot] : null;
-  const w = weaponInfo(wid);
+  let w = weaponInfo(wid);
+  const weapons = you.weapons || [];
+  const unarmed = wid === null && weapons.every((x) => x === null);
+  if (!w && unarmed) w = unarmedInfo();
   const col = (w && w.color) || '#ffd166';
-  const ang = Math.atan2(m.y - sy, m.x - sx);
-  const mx = m.x * T;
-  const my = m.y * T;
+  const ang = Math.atan2(ay - sy, ax - sx);
+  const mx = ax * T;
+  const my = ay * T;
   const px = sx * T;
   const py = sy * T;
   c.save();
@@ -1292,40 +1482,103 @@ function drawTele(c) {
 
 function drawFx(c) {
   const T = tileSize();
-  // melee swing trails
+  // melee swings: exact hitbox sector with windup -> active -> fade phases
   for (const s of fx.slashes) {
-    const t = Math.min(1, Math.max(0, 1 - s.life / (s.maxLife || 1)));
+    const age = Math.max(0, (s.maxLife || 0) - s.life);
+    const wu = s.windup || 0;
+    const act = s.active || 0.14;
+    const fadeT = s.fade || 0.14;
     const px = s.x * T;
     const py = s.y * T;
-    const outset = s.ang - s.arc / 2;
-    const sweep = Math.min(1, t * 1.45);
-    const head = outset + s.arc * sweep;
-    const tail = Math.max(outset, head - s.arc * 0.68);
-    const fade = Math.pow(Math.max(0, 1 - t), 0.75);
     const rg = s.rg * T;
+    const outset = s.ang - s.arc / 2;
+    const end = s.ang + s.arc / 2;
+    const active = age >= wu && age < wu + act;
+    const fading = age >= wu + act;
+    const fade = fading ? Math.max(0, 1 - (age - wu - act) / fadeT) : 1;
     c.save();
     c.lineCap = 'round';
-    const steps = 10;
-    for (let i = 0; i < steps; i++) {
-      const u0 = i / steps;
-      const u1 = (i + 1) / steps;
-      const a0 = tail + (head - tail) * u0;
-      const a1 = tail + (head - tail) * u1;
-      const trail = 0.12 + 0.88 * u1;
-      c.globalAlpha = Math.min(1, fade * trail * 0.85);
-      c.strokeStyle = s.color;
-      c.lineWidth = Math.max(2, T * (0.035 + 0.15 * trail));
+
+    if (age < wu) {
+      // windup: show the exact upcoming hitbox (sector outline + fill)
+      const p = wu > 1e-6 ? age / wu : 1;
+      c.globalAlpha = 0.08 + 0.10 * p;
+      c.fillStyle = s.color;
       c.beginPath();
-      c.arc(px, py, rg * (0.84 + 0.14 * trail), a0, a1);
+      c.moveTo(px, py);
+      c.arc(px, py, rg, outset, end);
+      c.closePath();
+      c.fill();
+      c.globalAlpha = 0.35 + 0.35 * p;
+      c.strokeStyle = s.color;
+      c.lineWidth = 2;
+      c.setLineDash([6, 5]);
+      c.beginPath();
+      c.arc(px, py, rg, outset, end);
       c.stroke();
+      c.beginPath();
+      c.moveTo(px, py);
+      c.lineTo(px + Math.cos(outset) * rg, py + Math.sin(outset) * rg);
+      c.moveTo(px, py);
+      c.lineTo(px + Math.cos(end) * rg, py + Math.sin(end) * rg);
+      c.stroke();
+      c.setLineDash([]);
+    } else {
+      // active window: bright full hitbox + clear outline + sweep trail
+      const p = Math.min(1, Math.max(0, (age - wu) / act));
+      if (!fading) {
+        c.globalAlpha = 0.20;
+        c.fillStyle = s.color;
+        c.beginPath();
+        c.moveTo(px, py);
+        c.arc(px, py, rg, outset, end);
+        c.closePath();
+        c.fill();
+      }
+      c.globalAlpha = fading ? fade : 0.95;
+      c.strokeStyle = s.color;
+      c.lineWidth = Math.max(2.5, T * 0.06);
+      c.beginPath();
+      c.arc(px, py, rg, outset, end);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(px, py);
+      c.lineTo(px + Math.cos(outset) * rg, py + Math.sin(outset) * rg);
+      c.moveTo(px, py);
+      c.lineTo(px + Math.cos(end) * rg, py + Math.sin(end) * rg);
+      c.stroke();
+
+      if (!fading) {
+        const head = outset + s.arc * p;
+        const tail = Math.max(outset, head - s.arc * 0.7);
+        c.globalAlpha = 0.9;
+        c.strokeStyle = '#ffffff';
+        c.lineWidth = Math.max(2, T * 0.075);
+        c.beginPath();
+        c.arc(px, py, rg * 0.97, tail, head);
+        c.stroke();
+        const steps = 8;
+        for (let i = 0; i < steps; i++) {
+          const u0 = i / steps;
+          const u1 = (i + 1) / steps;
+          const a0 = tail + (head - tail) * u0;
+          const a1 = tail + (head - tail) * u1;
+          const trail = 0.15 + 0.85 * u1;
+          c.globalAlpha = 0.75 * trail;
+          c.strokeStyle = s.color;
+          c.lineWidth = Math.max(2, T * (0.03 + 0.13 * trail));
+          c.beginPath();
+          c.arc(px, py, rg * (0.82 + 0.14 * trail), a0, a1);
+          c.stroke();
+        }
+        // active spark on the leading edge
+        c.globalAlpha = 1;
+        c.fillStyle = '#ffffff';
+        c.beginPath();
+        c.arc(px + Math.cos(head) * rg * 0.97, py + Math.sin(head) * rg * 0.97, Math.max(2, T * 0.055), 0, TAU);
+        c.fill();
+      }
     }
-    // bright leading edge
-    c.globalAlpha = Math.min(1, fade * 0.9);
-    c.strokeStyle = '#ffffff';
-    c.lineWidth = Math.max(1.5, T * 0.06);
-    c.beginPath();
-    c.arc(px, py, rg * 0.94, Math.max(tail, head - 0.12), head);
-    c.stroke();
     c.restore();
   }
   // arcs

@@ -9,7 +9,6 @@ export const ACTIONS = [
   { id: 'ability', label: 'Способность', def: 'ShiftLeft' },
   { id: 'super', label: 'Супер-способность', def: 'Space' },
   { id: 'use', label: 'Действие (подобрать / открыть)', def: 'KeyE' },
-  { id: 'swap', label: 'Смена оружия', def: 'KeyQ' },
   { id: 'item', label: 'Использовать предмет', def: 'KeyF' },
 ];
 
