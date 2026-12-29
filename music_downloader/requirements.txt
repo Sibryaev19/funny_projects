@@ -1,0 +1,9 @@
+python-dotenv
+mutagen
+vkpymusic
+curl_cffi
+yt-dlp
+imageio-ffmpeg
+fastapi
+uvicorn
+send2trash

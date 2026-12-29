@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Downloader</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Music Downloader</h1>
+    <nav>
+      <button class="tab active" data-tab="download">Скачать</button>
+      <button class="tab" data-tab="library">Библиотека</button>
+      <button class="tab" data-tab="settings">Настройки</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-download" class="tab-panel active">
+      <div class="card">
+        <h2>Скачать трек</h2>
+        <div class="row">
+          <label>Источник
+            <select id="source-select"></select>
+          </label>
+          <label>Действие
+            <select id="action-select"></select>
+          </label>
+        </div>
+        <div id="source-status" class="hint"></div>
+        <div id="fields"></div>
+        <label id="filename-row" class="hidden">Имя файла (необязательно)
+          <input id="filename-input" type="text" placeholder="Оставь пустым — возьмём название трека">
+        </label>
+        <div class="actions">
+          <button id="download-btn" class="primary">Скачать</button>
+          <button id="preview-btn">Предпрослушать</button>
+        </div>
+        <div id="download-progress" class="progress hidden"><div></div></div>
+        <pre id="download-log" class="log"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Предпрослушивание</h2>
+        <div id="preview-meta" class="hint">Сначала укажи ссылку и нажми «Предпрослушать».</div>
+        <audio id="preview-audio" controls preload="none"></audio>
+      </div>
+    </section>
+
+    <section id="tab-library" class="tab-panel">
+      <div class="card">
+        <div class="toolbar">
+          <h2>Библиотека <span id="library-count" class="badge"></span></h2>
+          <div class="toolbar-actions">
+            <button id="library-refresh-btn">Обновить</button>
+            <button id="library-scan-btn">Перестроить манифест</button>
+          </div>
+        </div>
+        <div class="hint">Папка: <span id="music-dir"></span></div>
+        <input id="library-filter" type="search" placeholder="Поиск по исполнителю, названию или файлу">
+        <table class="library-table">
+          <thead>
+            <tr>
+              <th>Исполнитель</th>
+              <th>Название</th>
+              <th>Длительность</th>
+              <th>Источник</th>
+              <th>Файл</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="library-body"></tbody>
+        </table>
+      </div>
+      <div class="player-bar">
+        <span id="now-playing">Ничего не играет</span>
+        <audio id="library-audio" controls preload="none"></audio>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2>Пользовательские настройки</h2>
+        <div class="hint">Сохраняются в <code>settings.env</code>. Пустые значения не меняются.</div>
+        <div id="settings-form" class="form-grid"></div>
+        <div class="actions">
+          <button id="settings-save-btn" class="primary">Сохранить настройки</button>
+          <span id="settings-status" class="hint"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Системные настройки</h2>
+        <div class="hint">Сохраняются в <code>.env</code>. Секреты не показываются полностью.</div>
+        <label>Токен VK
+          <input id="sys-vk-token" type="password" autocomplete="off">
+        </label>
+        <div id="sys-vk-token-hint" class="hint"></div>
+        <label>User-Agent VK
+          <input id="sys-vk-ua" type="text" autocomplete="off">
+        </label>
+        <div id="sys-vk-ua-hint" class="hint"></div>
+        <div class="actions">
+          <button id="system-save-btn" class="primary">Сохранить системные</button>
+          <span id="system-status" class="hint"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Вход в VK</h2>
+        <div class="hint">Логин — телефон или email. Без пароля войдём по коду из SMS.</div>
+        <div class="row">
+          <label>Логин
+            <input id="vk-login" type="text" autocomplete="username">
+          </label>
+          <label>Пароль
+            <input id="vk-password" type="password" autocomplete="current-password">
+          </label>
+        </div>
+        <div class="actions">
+          <button id="vk-auth-start" class="primary">Войти в VK</button>
+        </div>
+        <div id="vk-auth-prompt" class="hidden">
+          <div id="vk-auth-prompt-text" class="hint"></div>
+          <div id="vk-auth-captcha"></div>
+          <div class="row">
+            <input id="vk-auth-input" type="text" placeholder="Код / текст капчи">
+            <button id="vk-auth-submit">Отправить</button>
+          </div>
+        </div>
+        <pre id="vk-auth-log" class="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
