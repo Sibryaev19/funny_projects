@@ -100,7 +100,7 @@ python main.py
 ```
 config.json            все настройки и контент-таблицы
 main.py                запуск uvicorn
-requirements.txt       fastapi, uvicorn[standard]
+requirements.txt       fastapi, uvicorn[standard], wsproto (uvicorn ws="wsproto" для JupyterHub-прокси)
 docs/                  спецификации (архитектура, протокол, геймплей)
 server/
   app.py               FastAPI: статика, /api/meta, /ws, тик-луп и рассылка снимков

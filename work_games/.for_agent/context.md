@@ -4,10 +4,11 @@
 Кооперативный 2D-рогалик «Спуск» в браузере (ориентиры: Soul Knight, Enter the Gungeon). Один сервер: запускается на рабочем ПК/контейнере, остальные подключаются через браузер. Срок: 30 декабря, последний рабочий день перед Новым годом. Тематика — не новогодняя.
 
 ## Технические условия
-- Backend: Python 3.12, FastAPI + uvicorn, WebSocket, 1 воркер (мир в памяти). requirements.txt: `fastapi`, `uvicorn[standard]`.
+- Backend: Python 3.12, FastAPI + uvicorn, WebSocket, 1 воркер (мир в памяти). requirements.txt: `fastapi`, `uvicorn[standard]`, `wsproto`.
 - Frontend: чистые HTML/CSS/JS (ES-модули, без фреймворков и сборки), Canvas.
 - JupyterHub-прокси:
   - сервер слушает `0.0.0.0:9000` (порт через `PORT`, дефолт 9000); снаружи доступен как `https://.../proxy/9000/`;
+  - uvicorn запускается с `ws="wsproto"` (`wsproto` в requirements.txt): jupyter-server-proxy присылает пустой заголовок `Sec-WebSocket-Protocol: `, строгий парсер `websockets` отвергает такой handshake 400 (браузер видит 101 и сразу 1006), а `wsproto` его принимает;
   - `base_path` в JS (`static/js/net.js`) вычисляется из `location.href`: всё до `/proxy/<port>/` включительно;
   - все fetch/WebSocket — через `base_path`;
   - в index.html внешние ресурсы — только относительными путями (`./...`);
