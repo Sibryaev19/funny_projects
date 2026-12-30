@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>FunnyPipe — АРМ (ноутбук)</title>
+<link rel="stylesheet" href="/shared/picker.css">
+<style>
+  :root {
+    --bg: #f3f5f9; --panel: #fff; --line: #d9e0ea; --line-soft: #e9eef5;
+    --text: #1b2430; --muted: #64748b; --accent: #2563eb; --ok: #15803d; --err: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 18px 18px; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", Arial, sans-serif;
+  }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 13.5px; margin: 0 0 9px; font-weight: 650; }
+  .top-head {
+    position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+    padding: 0 0 12px;
+  }
+  .top-head .sub { color: var(--muted); font-size: 12px; }
+  .grow { flex: 1; min-width: 8px; }
+  .pop {
+    position: absolute; top: calc(100% + 4px); right: 0; z-index: 50;
+    width: 560px; max-width: calc(100vw - 36px);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    box-shadow: 0 14px 36px rgba(30, 50, 80, .2);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .pop[hidden] { display: none; }
+  .pop-head { display: flex; align-items: center; gap: 10px; }
+  .pop-head h2 { margin: 0; }
+  .pop-close { width: 28px; height: 28px; padding: 0; border-radius: 7px; color: var(--muted); }
+  .group-title { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field label { color: var(--muted); font-size: 12px; }
+  .field.wide { grid-column: 1 / -1; }
+  .field.wide input { width: 100%; }
+  input, select {
+    font: inherit; color: var(--text); height: 30px; padding: 0 7px;
+    border: 1px solid var(--line); border-radius: 7px; background: #fff; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, .12); }
+  button {
+    height: 32px; padding: 0 12px; font: inherit; color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:hover:not(:disabled) { background: #f5f8fc; border-color: #c4cfdf; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #1d4fd8; border-color: #1d4fd8; }
+  button.danger:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; color: var(--err); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(30, 50, 80, .04);
+  }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .panel-head h2 { margin: 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dest-row { display: flex; gap: 7px; }
+  .dest-row input { flex: 1; min-width: 0; }
+  .queue-meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  .queue-list {
+    list-style: none; margin: 0; padding: 0; max-height: 200px; overflow: auto;
+    border: 1px solid var(--line-soft); border-radius: 8px; background: #fafcff;
+  }
+  .queue-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); }
+  .queue-list li:last-child { border-bottom: 0; }
+  .queue-list .q-name { font-weight: 600; white-space: nowrap; }
+  .queue-list .q-path { color: var(--muted); font-family: Consolas, monospace; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .queue-list .q-remove { height: 24px; width: 24px; padding: 0; border-radius: 6px; color: var(--muted); }
+  .queue-empty { color: var(--muted); padding: 14px 12px; text-align: center; font-size: 12.5px; }
+  .msg { font-size: 12px; color: var(--muted); }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .actions { display: flex; align-items: center; gap: 9px; margin-top: 11px; flex-wrap: wrap; }
+  .actions button { height: 36px; padding: 0 16px; }
+  #sendStatusLine, #rxStatusLine { font-weight: 650; font-size: 14.5px; }
+  #sendDetailLine, #rxDetailLine { margin-top: 4px; color: #444; white-space: pre-wrap; }
+  #rxBarWrap { margin-top: 9px; height: 14px; border: 1px solid #b9c4d4; background: #eef2f7; border-radius: 4px; overflow: hidden; }
+  #rxBarFill { height: 100%; width: 0%; background: linear-gradient(90deg, #16a34a, #22c55e); transition: width .15s; }
+  #rxProgressLine { margin-top: 5px; font-family: Consolas, monospace; font-size: 12px; color: var(--muted); }
+  #rxResultLine { margin-top: 8px; white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; }
+  #checkMsg { margin-top: 6px; color: #444; }
+  #checkPreview { max-width: 100%; margin-top: 8px; border: 1px solid #888; display: none; }
+  .st-idle { color: #555; } .st-running { color: #a60; } .st-paused { color: #1d4ed8; }
+  .st-done { color: #070; } .st-error { color: var(--err); } .st-stopped { color: #555; }
+  .settings-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pop-hint { color: var(--muted); font-size: 12px; }
+  #modeBox { display: flex; align-items: center; gap: 7px; }
+  #modeText { font-weight: 650; }
+  #modeText.auto { color: #1d4ed8; }
+  #autoInfo { color: var(--muted); font-size: 12px; }
+  #modeDialog {
+    position: fixed; inset: 0; z-index: 200; background: rgba(20, 30, 50, .35);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #modeDialog[hidden] { display: none; }
+  .mode-card {
+    width: 520px; max-width: calc(100vw - 32px); background: #fff; border-radius: 12px;
+    border: 1px solid var(--line); padding: 16px 18px; box-shadow: 0 18px 44px rgba(20, 30, 50, .25);
+  }
+  .mode-card h2 { margin-bottom: 8px; }
+  .mode-card .actions { margin-top: 14px; }
+</style>
+</head>
+<body>
+
+<header class="top-head">
+  <h1>FunnyPipe — АРМ (ноутбук)</h1>
+  <span class="sub">отдача клавиатурой на ВАРМ + приём экраном; передачи идут по очереди</span>
+  <div class="grow"></div>
+  <div id="modeBox">
+    <span id="modeText">Ручной</span>
+    <button id="btnMode" type="button">В авто</button>
+  </div>
+  <span id="autoInfo"></span>
+  <button id="btnSettings" type="button">⚙ Настройки</button>
+
+  <div class="pop" id="settingsPop" hidden>
+    <div class="pop-head">
+      <h2>Настройки (АРМ)</h2>
+      <div class="grow"></div>
+      <button class="pop-close" id="btnCloseSettings" type="button">✕</button>
+    </div>
+
+    <div class="group-title">Подключение</div>
+    <div class="fields">
+      <div class="field wide">
+        <label for="setTitle">Окно-цель (часть заголовка окна моста на ВАРМ)</label>
+        <input id="setTitle" type="text" spellcheck="false">
+      </div>
+    </div>
+
+    <div class="group-title">Клавиатурный передатчик</div>
+    <div class="fields">
+      <div class="field">
+        <label for="setDelay">Пауза между нажатиями, с</label>
+        <input id="setDelay" type="text" spellcheck="false">
+      </div>
+      <div class="field wide">
+        <label for="setAuto">После приёма экраном передавать очередь автоматически</label>
+        <select id="setAuto">
+          <option value="false">нет</option>
+          <option value="true">да</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="group-title">Экранный приёмник</div>
+    <div class="fields">
+      <div class="field">
+        <label for="setScanFps">Частота сканирований, раз/с</label>
+        <input id="setScanFps" type="number" min="0.5" max="60" step="0.5">
+      </div>
+      <div class="field">
+        <label for="setTimeout">Таймаут действия, мс</label>
+        <input id="setTimeout" type="number" min="100" max="60000" step="100">
+      </div>
+      <div class="field">
+        <label for="setClickGap">Пауза внутри клика, мс</label>
+        <input id="setClickGap" type="number" min="0" max="1000" step="5">
+      </div>
+      <div class="field">
+        <label for="setPostDelay">Пауза после клика, мс</label>
+        <input id="setPostDelay" type="number" min="0" max="5000" step="10">
+      </div>
+      <div class="field">
+        <label for="setPollMs">Пауза между проверками, мс</label>
+        <input id="setPollMs" type="number" min="0" max="1000" step="10">
+      </div>
+      <div class="field wide">
+        <label for="setOutDir">Папка приёма (базовая)</label>
+        <input id="setOutDir" type="text" spellcheck="false">
+      </div>
+    </div>
+    <div class="pop-hint">Задержки приёма: 0 — так быстро, как получается; на медленном удалённом столе увеличьте. Темп набора снизу не ограничен — калибруйте сами.</div>
+    <div class="settings-actions">
+      <button type="button" id="btnSaveSettings" class="primary">Сохранить</button>
+      <span class="msg" id="settingsMsg"></span>
+    </div>
+  </div>
+</header>
+
+<!-- ================= ПОДКЛЮЧЕНИЕ ================= -->
+<section class="panel">
+  <h2>Подключение</h2>
+  <div class="row">
+    <label>Окно-цель (часть заголовка):
+      <input type="text" id="titleInput" size="28" spellcheck="false">
+    </label>
+    <button id="btnSaveTitle" type="button">Сохранить</button>
+    <span class="msg" id="titleMsg"></span>
+  </div>
+  <div class="hint" style="margin-top:6px;">Одно окно на оба канала: экран для приёма кадров и клавиатура для передачи файлов.</div>
+</section>
+
+<!-- ================= ОТДАТЬ (КЛАВИАТУРОЙ) ================= -->
+<section class="panel">
+  <div class="panel-head">
+    <h2>Отдать — клавиатурой на ВАРМ</h2>
+    <button id="btnPick" type="button">Выбрать файлы и папки…</button>
+  </div>
+  <div class="queue-meta" id="queueMeta"></div>
+  <ul class="queue-list" id="queueList"></ul>
+  <div class="row" style="margin-top:9px;">
+    <button id="btnSend" type="button" class="primary">Передать</button>
+    <button id="btnClearQueue" type="button" class="danger">Очистить очередь</button>
+    <div class="grow"></div>
+    <button id="btnResume" type="button" disabled title="Продолжить после паузы">Продолжить</button>
+    <button id="btnStop" type="button" disabled>Остановить</button>
+    <button id="btnCheck" type="button">Проверить кадр</button>
+  </div>
+  <div id="sendStatusLine" class="st-idle" style="margin-top:9px;">Готов</div>
+  <div id="sendDetailLine"></div>
+  <div id="checkMsg"></div>
+  <div style="margin-top:6px;"><button id="btnCheckClose" type="button" hidden title="Убрать кадр с экрана">✕ Убрать кадр</button></div>
+  <img id="checkPreview" alt="Кадр окна-цели">
+  <div class="hint" style="margin-top:7px;">Во время передачи <b>Esc</b> ставит её на паузу — клавиатура и мышь свободны. «Продолжить» возвращает окно-цель вперёд само.</div>
+</section>
+
+<!-- ================= ПРИНЯТЬ (ЭКРАНОМ) ================= -->
+<section class="panel">
+  <div class="panel-head">
+    <h2>Принять — экраном с ВАРМ</h2>
+    <span class="msg" id="orchNote"></span>
+  </div>
+  <div class="row">
+    <label>Папка приёма:
+      <input type="text" id="rxDest" spellcheck="false" style="width:340px;">
+    </label>
+    <button id="rxBrowseBtn" type="button">Выбрать…</button>
+  </div>
+  <div class="actions">
+    <button id="rxStartBtn" type="button" class="primary">Ждать передачу</button>
+    <button id="rxResumeBtn" type="button" disabled title="Продолжить после паузы">Продолжить</button>
+    <button id="rxStopBtn" type="button" disabled>Остановить</button>
+  </div>
+  <div id="rxStatusLine" class="st-idle" style="margin-top:9px;">Готов к приёму</div>
+  <div id="rxDetailLine"></div>
+  <div id="rxBarWrap"><div id="rxBarFill"></div></div>
+  <div id="rxProgressLine"></div>
+  <div id="rxResultLine"></div>
+  <div class="hint" style="margin-top:7px;">Приёмник ждёт передачу сам, пока страница включена. <b>Esc</b> ставит приём на паузу — мышь и экран свободны.</div>
+</section>
+
+<div id="modeDialog" hidden>
+  <div class="mode-card">
+    <h2>Переключение режима</h2>
+    <div id="modeReasons"></div>
+    <div class="hint" style="margin-top:8px;">Можно подождать завершения текущих передач или прервать всё и переключиться сразу.</div>
+    <div class="actions">
+      <button id="modeWaitBtn" type="button" class="primary">Подождать</button>
+      <button id="modeAbortBtn" type="button" class="danger">Прервать всё</button>
+      <button id="modeCancelBtn" type="button">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<script src="/shared/picker.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  const PHASE_LABEL = {
+    idle: "Готов к приёму",
+    no_window: "Окно-цель не найдено",
+    waiting: "Окно видно, передачи нет",
+    receiving: "Идёт приём",
+    paused: "Пауза",
+    done: "Готово",
+    error: "Ошибка"
+  };
+  const SEND_LABEL = {
+    idle: "Готов", running: "Идёт передача", paused: "Пауза",
+    done: "Готово", error: "Ошибка", stopped: "Остановлено"
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const titleInput = $("titleInput"), titleMsg = $("titleMsg");
+  const queueList = $("queueList"), queueMeta = $("queueMeta");
+  const sendBtn = $("btnSend"), clearQueueBtn = $("btnClearQueue");
+  const resumeBtn = $("btnResume"), stopBtn = $("btnStop"), checkBtn = $("btnCheck");
+  const sendStatusLine = $("sendStatusLine"), sendDetailLine = $("sendDetailLine");
+  const checkMsg = $("checkMsg"), checkPreview = $("checkPreview");
+  const rxDest = $("rxDest"), rxBrowseBtn = $("rxBrowseBtn");
+  const rxStartBtn = $("rxStartBtn"), rxResumeBtn = $("rxResumeBtn"), rxStopBtn = $("rxStopBtn");
+  const rxStatusLine = $("rxStatusLine"), rxDetailLine = $("rxDetailLine");
+  const rxBarFill = $("rxBarFill"), rxProgressLine = $("rxProgressLine"), rxResultLine = $("rxResultLine");
+  const orchNote = $("orchNote");
+  const settingsPop = $("settingsPop"), btnSettings = $("btnSettings"), settingsMsg = $("settingsMsg");
+  const modeText = $("modeText"), btnMode = $("btnMode"), autoInfo = $("autoInfo");
+  const modeDialog = $("modeDialog"), modeReasons = $("modeReasons");
+  const modeWaitBtn = $("modeWaitBtn"), modeAbortBtn = $("modeAbortBtn"), modeCancelBtn = $("modeCancelBtn");
+
+  let state = null;
+  let modeDialogTarget = null;
+
+  function showModeDialog(reasons) {
+    modeReasons.textContent = "Что идёт: " + (reasons && reasons.length ? reasons.join("; ") : "незаконченные передачи") + ".";
+    modeDialog.hidden = false;
+  }
+  function hideModeDialog() { modeDialog.hidden = true; modeDialogTarget = null; }
+
+  async function requestMode(mode, action) {
+    const body = { mode };
+    if (action) body.action = action;
+    try {
+      const r = await fetch("/api/mode", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 409 && data.need_choice) {
+        if (data.side) applyState(data);
+        modeDialogTarget = mode;
+        showModeDialog(data.reasons || []);
+        return;
+      }
+      hideModeDialog();
+      if (data.side) applyState(data);
+      if (!r.ok) {
+        orchNote.textContent = "Режим: " + (data.message || "не удалось переключить");
+      }
+    } catch (e) {
+      hideModeDialog();
+      orchNote.textContent = "Режим: ошибка запроса (" + e.message + ")";
+    }
+  }
+  btnMode.addEventListener("click", function () {
+    if (!state) return;
+    requestMode(state.mode === "auto" ? "manual" : "auto");
+  });
+  modeWaitBtn.addEventListener("click", function () {
+    const t = modeDialogTarget; hideModeDialog(); if (t) requestMode(t, "wait");
+  });
+  modeAbortBtn.addEventListener("click", function () {
+    const t = modeDialogTarget; hideModeDialog(); if (t) requestMode(t, "abort");
+  });
+  modeCancelBtn.addEventListener("click", hideModeDialog);
+
+  function basename(path) {
+    const parts = String(path).split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : path;
+  }
+
+  function renderQueue(paths) {
+    queueList.innerHTML = "";
+    queueMeta.textContent = paths.length ? `В очереди: ${paths.length}` : "Очередь пуста";
+    if (!paths.length) {
+      const li = document.createElement("li");
+      li.className = "queue-empty";
+      li.textContent = "Нажми «Выбрать файлы и папки…» — после приёма с ВАРМ их можно передать автоматически.";
+      queueList.appendChild(li);
+      return;
+    }
+    paths.forEach((p, i) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "q-name";
+      name.textContent = basename(p);
+      const path = document.createElement("span");
+      path.className = "q-path";
+      path.textContent = p;
+      path.title = p;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "q-remove";
+      btn.textContent = "✕";
+      btn.title = "Убрать из очереди";
+      btn.onclick = () => {
+        const rest = state.queue.slice();
+        rest.splice(i, 1);
+        post("/api/queue", { paths: rest }).then(applyState).catch(() => {});
+      };
+      li.append(name, path, btn);
+      queueList.appendChild(li);
+    });
+  }
+
+  function applyState(s) {
+    if (!s) return;
+    state = s;
+    if (document.activeElement !== titleInput) titleInput.value = s.title || "";
+    if (document.activeElement !== rxDest && s.receive.destination) {
+      rxDest.value = s.receive.destination;
+    }
+    renderQueue(s.queue || []);
+    orchNote.textContent = s.note || "";
+
+    // --- режим ---
+    const isAuto = s.mode === "auto";
+    modeText.textContent = s.pending_mode
+      ? `Переключение в ${s.pending_mode === "auto" ? "авто" : "ручной"}…`
+      : (isAuto ? "Авто" : "Ручной");
+    modeText.className = isAuto ? "auto" : "";
+    btnMode.textContent = isAuto ? "В ручной" : "В авто";
+    btnMode.disabled = !!s.switching;
+    const ah = (s.auto && s.auto.hub) || {};
+    const ac = (s.auto && s.auto.ctrl) || {};
+    autoInfo.textContent = isAuto
+      ? `очередь ${ah.queue || 0} · ждут ответа ${ah.pending || 0} · в работе ${ah.in_flight || 0} · ход ${ac.turn_state || "idle"}`
+      : "";
+
+    // --- отдача ---
+    const sd = s.send || {};
+    sendStatusLine.className = "st-" + (sd.status || "idle");
+    sendStatusLine.textContent = (sd.status === "running" ? "Идёт передача: "
+      : sd.status === "done" ? "Готово: " : sd.status === "error" ? "Ошибка: " : "") + (sd.message || sd.status || "");
+    const parts = [];
+    if (sd.total_bytes) parts.push(`отправлено ${sd.sent_bytes} / ${sd.total_bytes} Б`);
+    if (sd.total_frames) parts.push(`кадров ${sd.sent_frames} / ${sd.total_frames}`);
+    if (sd.screen_status) parts.push(`экран: ${(100 * (Number(sd.screen_progress) || 0)).toFixed(1)}% (${sd.screen_status})`);
+    if (sd.window) parts.push("окно: " + sd.window);
+    if (sd.note) parts.push(sd.note);
+    if (sd.delay !== null && sd.delay !== undefined) parts.push("темп " + sd.delay + " с");
+    sendDetailLine.textContent = parts.join(" · ");
+    const active = sd.status === "running" || sd.status === "paused";
+    sendBtn.disabled = active || isAuto;
+    resumeBtn.disabled = !(sd.status === "paused") || isAuto;
+    stopBtn.disabled = !active || isAuto;
+
+    // --- приём ---
+    const r = s.receive || {};
+    const phase = r.phase || (r.status === "idle" ? "idle" : r.status);
+    const label = PHASE_LABEL[phase] || r.status || "";
+    rxStatusLine.className = "st-" + (r.paused ? "paused" : r.status === "running" ? "running" : r.status);
+    rxStatusLine.textContent = ((phase === "receiving" || phase === "paused") && r.total)
+      ? label + ": кадров " + r.received + " / " + r.total
+      : label;
+    const rparts = [];
+    if (r.message) rparts.push(r.message);
+    if (r.window) rparts.push("окно: " + r.window);
+    rxDetailLine.textContent = rparts.join(" · ");
+    let pct = 0;
+    if (r.total > 0) pct = Math.min(100, Math.round(100 * (r.received || 0) / r.total));
+    else if (r.status === "done") pct = 100;
+    rxBarFill.style.width = pct + "%";
+    rxProgressLine.textContent = r.total > 0
+      ? `кадров: ${r.received} / ${r.total} · принято: ${r.received_bytes || 0} Б`
+      : "";
+    if (r.status === "done" && r.result_dir) {
+      const lines = ["Результат: " + r.result_dir];
+      (r.files || []).slice(0, 20).forEach(f => lines.push("  " + f));
+      if ((r.files || []).length > 20) lines.push("  … ещё " + (r.files.length - 20));
+      rxResultLine.textContent = lines.join("\n");
+    } else {
+      rxResultLine.textContent = "";
+    }
+    const running = r.status === "running";
+    rxStartBtn.disabled = running || isAuto;
+    rxResumeBtn.disabled = !(running && r.paused) || isAuto;
+    rxStopBtn.disabled = !running || isAuto;
+  }
+
+  async function post(url, body, method) {
+    const r = await fetch(url, {
+      method: method || "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok && data.detail) throw new Error(typeof data.detail === "string" ? data.detail : r.statusText);
+    return data;
+  }
+
+  async function pollState() {
+    try {
+      const r = await fetch("/api/state");
+      if (r.ok) applyState(await r.json());
+    } catch (err) { /* ignore */ }
+  }
+  setInterval(pollState, 250);
+  pollState();
+
+  // --- очередь и передача ---
+  $("btnPick").addEventListener("click", function () {
+    if (!window.FsPicker) return;
+    window.FsPicker.open({
+      mode: "files",
+      onSelect: (paths) => {
+        const merged = (state ? state.queue.slice() : []);
+        (paths || []).forEach(p => { if (!merged.includes(p)) merged.push(p); });
+        post("/api/queue", { paths: merged }).then(applyState).catch(() => {});
+      },
+    });
+  });
+  clearQueueBtn.addEventListener("click", () => {
+    post("/api/queue", { paths: [] }).then(applyState).catch(() => {});
+  });
+  sendBtn.addEventListener("click", async function () {
+    try {
+      const data = await post("/api/send");
+      if (data.ok === false) {
+        sendStatusLine.className = "st-error";
+        sendStatusLine.textContent = "Ошибка: " + (data.message || "");
+      }
+      applyState(data);
+    } catch (err) {
+      sendStatusLine.className = "st-error";
+      sendStatusLine.textContent = "Ошибка запроса: " + err;
+    }
+  });
+  resumeBtn.addEventListener("click", () => post("/api/resume").then(applyState).catch(() => {}));
+  stopBtn.addEventListener("click", () => post("/api/stop").then(applyState).catch(() => {}));
+
+  checkBtn.addEventListener("click", async function () {
+    checkMsg.textContent = "Проверка…";
+    $("btnCheckClose").hidden = false;
+    try {
+      const r = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ window_title: titleInput.value.trim() })
+      });
+      const j = await r.json();
+      checkMsg.textContent = (j.ok ? "OK: " : "Внимание: ") + (j.message || "");
+      if (j.preview) {
+        checkPreview.src = j.preview;
+        checkPreview.style.display = "block";
+      }
+    } catch (err) {
+      checkMsg.textContent = "Ошибка запроса: " + err;
+    }
+  });
+
+  $("btnCheckClose").addEventListener("click", function () {
+    checkMsg.textContent = "";
+    checkPreview.style.display = "none";
+    checkPreview.removeAttribute("src");
+    $("btnCheckClose").hidden = true;
+  });
+
+  // --- приём ---
+  rxStartBtn.addEventListener("click", async function () {
+    try {
+      const data = await post("/api/receive/start");
+      if (data.ok === false) rxDetailLine.textContent = data.message || "";
+      applyState(data);
+    } catch (err) {
+      rxDetailLine.textContent = "Ошибка запроса: " + err;
+    }
+  });
+  rxStopBtn.addEventListener("click", () => post("/api/receive/stop").then(applyState).catch(() => {}));
+  rxResumeBtn.addEventListener("click", () => post("/api/receive/resume").then(applyState).catch(() => {}));
+  rxBrowseBtn.addEventListener("click", function () {
+    if (!window.FsPicker) return;
+    window.FsPicker.open({
+      mode: "folder",
+      initialPath: rxDest.value.trim(),
+      remember: false,
+      onSelect: function (paths) {
+        if (paths && paths[0]) rxDest.value = paths[0];
+      }
+    });
+  });
+
+  // --- окно-цель ---
+  $("btnSaveTitle").addEventListener("click", async function () {
+    titleMsg.textContent = "Сохранение…";
+    titleMsg.className = "msg";
+    try {
+      const data = await post("/api/settings", { common: { target_window_title: titleInput.value.trim() } }, "PUT");
+      titleMsg.textContent = "Сохранено";
+      titleMsg.className = "msg ok";
+      if (state) { state.title = data.common.target_window_title; }
+    } catch (err) {
+      titleMsg.textContent = "Ошибка: " + err;
+      titleMsg.className = "msg err";
+    }
+  });
+
+  // --- мини-окно настроек ---
+  async function setSettingsPop(open) {
+    settingsPop.hidden = !open;
+    if (!open) return;
+    settingsMsg.textContent = "";
+    try {
+      const s = await fetch("/api/settings").then(r => r.json());
+      $("setTitle").value = (s.common || {}).target_window_title || "";
+      const k = s.kbd_tx || {};
+      $("setDelay").value = k.delay_s ?? "";
+      $("setAuto").value = k.auto_send_after_receive ? "true" : "false";
+      const r = s.screen_rx || {};
+      $("setScanFps").value = r.scan_fps ?? "";
+      $("setTimeout").value = r.action_timeout_ms ?? "";
+      $("setClickGap").value = r.click_gap_ms ?? "";
+      $("setPostDelay").value = r.post_action_delay_ms ?? "";
+      $("setPollMs").value = r.poll_interval_ms ?? "";
+      $("setOutDir").value = r.out_dir ?? "";
+    } catch (e) {
+      settingsMsg.textContent = "Не удалось загрузить настройки: " + e.message;
+      settingsMsg.className = "msg err";
+    }
+  }
+
+  async function saveSettings() {
+    settingsMsg.textContent = "Сохранение…";
+    settingsMsg.className = "msg";
+    try {
+      const patch = {
+        common: { target_window_title: $("setTitle").value.trim() },
+        kbd_tx: {
+          delay_s: parseFloat($("setDelay").value),
+          auto_send_after_receive: $("setAuto").value === "true",
+        },
+        screen_rx: {
+          scan_fps: parseFloat($("setScanFps").value),
+          action_timeout_ms: parseInt($("setTimeout").value, 10),
+          click_gap_ms: parseInt($("setClickGap").value, 10),
+          post_action_delay_ms: parseInt($("setPostDelay").value, 10),
+          poll_interval_ms: parseInt($("setPollMs").value, 10),
+          out_dir: $("setOutDir").value.trim(),
+        },
+      };
+      const saved = await post("/api/settings", patch, "PUT");
+      settingsMsg.textContent = "Сохранено";
+      settingsMsg.className = "msg ok";
+      if (state) state.title = saved.common.target_window_title;
+    } catch (e) {
+      settingsMsg.textContent = "Ошибка: " + e.message;
+      settingsMsg.className = "msg err";
+    }
+  }
+
+  document.addEventListener("click", (e) => {
+    if (settingsPop.hidden) return;
+    if (settingsPop.contains(e.target) || btnSettings.contains(e.target)) return;
+    setSettingsPop(false);
+  });
+  btnSettings.addEventListener("click", () => setSettingsPop(settingsPop.hidden));
+  $("btnCloseSettings").addEventListener("click", () => setSettingsPop(false));
+  $("btnSaveSettings").addEventListener("click", saveSettings);
+})();
+</script>
+</body>
+</html>

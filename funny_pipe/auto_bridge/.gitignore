@@ -1,0 +1,13 @@
+# Секреты и локальные настройки
+.env
+settings.yaml
+
+# Окружение и результаты работы
+.venv/
+received/
+received_arm/
+received_varm/
+
+# Python
+__pycache__/
+*.pyc

@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pillow
+numpy
+pyyaml
+python-multipart
+# только для tests/e2e_local.py
+requests
+websocket-client
